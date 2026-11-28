@@ -129,7 +129,13 @@ class HomeViewModel(
             openUploadAttempted = true
             val connection = settings.getConnection() ?: return@launch
             if (!settings.isAutoUploadEnabled()) return@launch
-            val fix = LocationHelper.awaitAcceptableCurrentFix() ?: return@launch
+            val fix = LocationHelper.awaitAcceptableCurrentFix()
+            if (fix == null) {
+                _uiState.update {
+                    it.copy(statusMessage = LocationHelper.NO_UPLOADABLE_GPS_MESSAGE)
+                }
+                return@launch
+            }
             uploadedOnOpen = true
             try {
                 uploadFix(connection, fix)

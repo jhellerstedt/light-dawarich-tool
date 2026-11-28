@@ -79,8 +79,9 @@ class AboutScreen(sealedActivity: SealedLightActivity) :
                                 "Continuous tracking (when enabled) uploads one point when " +
                                 "you open the tool, after waiting for GPS accuracy " +
                                 "(≤${LocationHelper.ACCEPTABLE_ACCURACY_METERS.toInt()}m, " +
-                                "up to ${LocationHelper.OPEN_UPLOAD_MAX_WAIT.inWholeSeconds}s); " +
-                                "there is no background lease yet. On the " +
+                                "up to ${LocationHelper.OPEN_UPLOAD_MAX_WAIT.inWholeSeconds}s). " +
+                                "The LightOS default location is never uploaded. " +
+                                "There is no background lease yet. On the " +
                                 "home screen, the location fix and two nearest places refresh " +
                                 "every 30 seconds to save battery and data; Places and Upload " +
                                 "still poll about every 2 seconds.",

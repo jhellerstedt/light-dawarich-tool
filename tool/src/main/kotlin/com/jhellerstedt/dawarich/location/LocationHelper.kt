@@ -103,9 +103,21 @@ object LocationHelper {
         getCurrentFixOrNull() ?: getDefaultFix()
 
     /**
+     * Shown when open-upload / manual timeline upload / star-here cannot get a
+     * Current GPS fix within [OPEN_UPLOAD_MAX_WAIT]. LightOS
+     * [GetDefaultLocation] is intentionally never POSTed to Dawarich — it can
+     * be a stale dashboard address.
+     */
+    const val NO_UPLOADABLE_GPS_MESSAGE =
+        "No GPS yet — default location is not uploaded"
+
+    /** True when [fix] came from LightOS [GetDefaultLocation] (not GPS). */
+    fun isDefaultFix(fix: Fix): Boolean = fix.source == FixSource.Default
+
+    /**
      * True when [fix] is a live GPS reading with reported accuracy at or under
      * [acceptableAccuracyMeters]. Default-location fallbacks and null accuracy
-     * are never acceptable for automatic open-upload.
+     * are never acceptable for Dawarich timeline / place POSTs.
      */
     fun isAcceptableForOpenUpload(
         fix: Fix,
@@ -115,6 +127,12 @@ object LocationHelper {
         val accuracy = fix.accuracyMeters ?: return false
         return accuracy.isFinite() && accuracy >= 0.0 && accuracy <= acceptableAccuracyMeters
     }
+
+    /** Alias of [isAcceptableForOpenUpload] for manual upload / star-here paths. */
+    fun isUploadableFix(
+        fix: Fix,
+        acceptableAccuracyMeters: Double = ACCEPTABLE_ACCURACY_METERS,
+    ): Boolean = isAcceptableForOpenUpload(fix, acceptableAccuracyMeters)
 
     /**
      * Keep the Current fix with the smaller (better) [Fix.accuracyMeters].
@@ -139,8 +157,8 @@ object LocationHelper {
      * screen owners still call [ReleaseLocationUpdates]).
      *
      * Returns an acceptable Current fix as soon as one appears; on timeout
-     * returns the best Current fix seen (even if coarse); returns null when no
-     * Current fix arrived. Never returns [FixSource.Default].
+     * returns **null** (does not fall back to a coarse Current or
+     * [FixSource.Default]). Callers should surface [NO_UPLOADABLE_GPS_MESSAGE].
      *
      * Mirrors Light Directions / ui-demo readiness: ask LightOS to listen, then
      * wait for a fix that reports accuracy rather than uploading the first
@@ -155,15 +173,11 @@ object LocationHelper {
 
         callRemoteServiceMethod(LightServiceMethod.RequestLocationUpdates, Unit)
 
-        var best: Fix? = null
         val deadlineNs = System.nanoTime() + maxWait.inWholeNanoseconds
         while (true) {
             val fix = getCurrentFixOrNull()
-            if (fix != null) {
-                best = preferBetterCurrentFix(best, fix)
-                if (isAcceptableForOpenUpload(fix, acceptableAccuracyMeters)) {
-                    return fix
-                }
+            if (fix != null && isAcceptableForOpenUpload(fix, acceptableAccuracyMeters)) {
+                return fix
             }
             val remainingNs = deadlineNs - System.nanoTime()
             if (remainingNs <= 0L) break
@@ -172,7 +186,7 @@ object LocationHelper {
             if (sleepMs == 0L) break
             delay(sleepMs)
         }
-        return best
+        return null
     }
 
     /**
