@@ -133,10 +133,11 @@ class PlacesViewModel(
                 _uiState.update { it.copy(errorMessage = "Set base URL and API key in Settings") }
                 return@launch
             }
-            val fix = _uiState.value.fix ?: LocationHelper.resolveFix()
-            if (fix == null) {
+            val cached = _uiState.value.fix?.takeIf { LocationHelper.isUploadableFix(it) }
+            val fix = cached ?: LocationHelper.awaitAcceptableCurrentFix()
+            if (fix == null || LocationHelper.isDefaultFix(fix)) {
                 _uiState.update {
-                    it.copy(errorMessage = "No location fix. Enable location or set a default.")
+                    it.copy(errorMessage = LocationHelper.NO_UPLOADABLE_GPS_MESSAGE)
                 }
                 return@launch
             }

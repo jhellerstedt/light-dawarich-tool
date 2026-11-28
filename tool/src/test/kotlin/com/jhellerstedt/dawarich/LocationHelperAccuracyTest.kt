@@ -70,4 +70,15 @@ class LocationHelperAccuracyTest {
         assertEquals(20L, LocationHelper.OPEN_UPLOAD_MAX_WAIT.inWholeSeconds)
         assertEquals(1L, LocationHelper.OPEN_UPLOAD_POLL_INTERVAL.inWholeSeconds)
     }
+
+    @Test
+    fun defaultFixIsNeverUploadable() {
+        val default = Fix(1.0, 2.0, accuracyMeters = 1.0, source = FixSource.Default)
+        assertTrue(LocationHelper.isDefaultFix(default))
+        assertFalse(LocationHelper.isUploadableFix(default))
+        assertEquals(
+            "No GPS yet — default location is not uploaded",
+            LocationHelper.NO_UPLOADABLE_GPS_MESSAGE,
+        )
+    }
 }

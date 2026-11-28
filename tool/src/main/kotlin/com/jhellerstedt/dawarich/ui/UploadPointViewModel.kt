@@ -48,13 +48,14 @@ class UploadPointViewModel(
     private suspend fun prepare() {
         knownTags = settings.loadCachedTags()
         refreshSuggestions()
-        fix = LocationHelper.resolveFix()
+        // Never use GetDefaultLocation for upload — wait for Current GPS.
+        fix = LocationHelper.awaitAcceptableCurrentFix()
         val current = fix
         if (current == null) {
             _uiState.update {
                 it.copy(
-                    locationLabel = "No location fix",
-                    errorMessage = "No location fix. Enable location or set a default.",
+                    locationLabel = "No GPS fix",
+                    errorMessage = LocationHelper.NO_UPLOADABLE_GPS_MESSAGE,
                 )
             }
             return
@@ -118,13 +119,15 @@ class UploadPointViewModel(
                 _uiState.update { it.copy(errorMessage = "Set base URL and API key in Settings") }
                 return@launch
             }
-            val currentFix = fix ?: LocationHelper.resolveFix()
-            if (currentFix == null) {
+            val currentFix = fix?.takeIf { LocationHelper.isUploadableFix(it) }
+                ?: LocationHelper.awaitAcceptableCurrentFix()
+            if (currentFix == null || LocationHelper.isDefaultFix(currentFix)) {
                 _uiState.update {
-                    it.copy(errorMessage = "No location fix. Enable location or set a default.")
+                    it.copy(errorMessage = LocationHelper.NO_UPLOADABLE_GPS_MESSAGE)
                 }
                 return@launch
             }
+            fix = currentFix
             _uiState.update { it.copy(busy = true, errorMessage = null, statusMessage = null) }
             val client = settings.openClient(connection)
             try {
