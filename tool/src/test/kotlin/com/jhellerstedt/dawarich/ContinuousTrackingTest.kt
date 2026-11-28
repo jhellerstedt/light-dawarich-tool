@@ -48,10 +48,13 @@ class ContinuousTrackingTest {
     @Test
     fun settingsCopyDescribesUploadOnOpen() {
         assertEquals("Continuous tracking", ContinuousTracking.SETTINGS_LABEL)
-        assertEquals("On — upload once when opened", ContinuousTracking.settingsValue(enabled = true))
+        assertEquals(
+            "On — upload once when opened (after GPS ready)",
+            ContinuousTracking.settingsValue(enabled = true),
+        )
         assertEquals("Off — manual upload only", ContinuousTracking.settingsValue(enabled = false))
         assertEquals(
-            "Continuous tracking on (upload once when tool opens)",
+            "Continuous tracking on (upload once when tool opens, after GPS ready)",
             ContinuousTracking.toggleStatusMessage(enabled = true),
         )
         assertEquals(
