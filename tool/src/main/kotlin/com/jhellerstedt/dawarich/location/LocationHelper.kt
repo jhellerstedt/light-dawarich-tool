@@ -50,6 +50,23 @@ object LocationHelper {
      */
     val HOME_POLL_INTERVAL = 30.seconds
 
+    /**
+     * Horizontal accuracy (meters) good enough for the quiet open-upload point.
+     * Matches outdoor walking / Directions-class GPS; rejects coarse network
+     * first-fixes that often appear the instant [RequestLocationUpdates] starts.
+     */
+    const val ACCEPTABLE_ACCURACY_METERS = 50.0
+
+    /**
+     * How long open-upload waits for an acceptable [GetCurrentLocation] fix.
+     * Under the ~30s LightOS lease; long enough for a warm GPS lock after
+     * Directions-style AGPS priming, short enough not to stall the open path.
+     */
+    val OPEN_UPLOAD_MAX_WAIT = 20.seconds
+
+    /** Poll cadence while waiting for open-upload accuracy (faster than home UI). */
+    val OPEN_UPLOAD_POLL_INTERVAL = 1.seconds
+
     suspend fun hasFineLocationPermission(): Boolean {
         val result = checkPermission(Manifest.permission.ACCESS_FINE_LOCATION).asKotlinResult
         return result
@@ -84,6 +101,79 @@ object LocationHelper {
      */
     suspend fun resolveFix(): Fix? =
         getCurrentFixOrNull() ?: getDefaultFix()
+
+    /**
+     * True when [fix] is a live GPS reading with reported accuracy at or under
+     * [acceptableAccuracyMeters]. Default-location fallbacks and null accuracy
+     * are never acceptable for automatic open-upload.
+     */
+    fun isAcceptableForOpenUpload(
+        fix: Fix,
+        acceptableAccuracyMeters: Double = ACCEPTABLE_ACCURACY_METERS,
+    ): Boolean {
+        if (fix.source != FixSource.Current) return false
+        val accuracy = fix.accuracyMeters ?: return false
+        return accuracy.isFinite() && accuracy >= 0.0 && accuracy <= acceptableAccuracyMeters
+    }
+
+    /**
+     * Keep the Current fix with the smaller (better) [Fix.accuracyMeters].
+     * Fixes without accuracy lose to ones that report it.
+     */
+    fun preferBetterCurrentFix(currentBest: Fix?, candidate: Fix): Fix? {
+        if (candidate.source != FixSource.Current) return currentBest
+        if (currentBest == null || currentBest.source != FixSource.Current) return candidate
+        val bestAcc = currentBest.accuracyMeters
+        val candAcc = candidate.accuracyMeters
+        return when {
+            candAcc == null -> currentBest
+            bestAcc == null -> candidate
+            candAcc < bestAcc -> candidate
+            else -> currentBest
+        }
+    }
+
+    /**
+     * Request location updates and poll [GetCurrentLocation] until accuracy is
+     * acceptable or [maxWait] elapses. Does **not** release the lease (home /
+     * screen owners still call [ReleaseLocationUpdates]).
+     *
+     * Returns an acceptable Current fix as soon as one appears; on timeout
+     * returns the best Current fix seen (even if coarse); returns null when no
+     * Current fix arrived. Never returns [FixSource.Default].
+     *
+     * Mirrors Light Directions / ui-demo readiness: ask LightOS to listen, then
+     * wait for a fix that reports accuracy rather than uploading the first
+     * cached or default coordinate.
+     */
+    suspend fun awaitAcceptableCurrentFix(
+        maxWait: Duration = OPEN_UPLOAD_MAX_WAIT,
+        pollInterval: Duration = OPEN_UPLOAD_POLL_INTERVAL,
+        acceptableAccuracyMeters: Double = ACCEPTABLE_ACCURACY_METERS,
+    ): Fix? {
+        if (!hasFineLocationPermission()) return null
+
+        callRemoteServiceMethod(LightServiceMethod.RequestLocationUpdates, Unit)
+
+        var best: Fix? = null
+        val deadlineNs = System.nanoTime() + maxWait.inWholeNanoseconds
+        while (true) {
+            val fix = getCurrentFixOrNull()
+            if (fix != null) {
+                best = preferBetterCurrentFix(best, fix)
+                if (isAcceptableForOpenUpload(fix, acceptableAccuracyMeters)) {
+                    return fix
+                }
+            }
+            val remainingNs = deadlineNs - System.nanoTime()
+            if (remainingNs <= 0L) break
+            val sleepMs = minOf(pollInterval.inWholeMilliseconds, remainingNs / 1_000_000L)
+                .coerceAtLeast(0L)
+            if (sleepMs == 0L) break
+            delay(sleepMs)
+        }
+        return best
+    }
 
     /**
      * While [block] runs, keep a location updates lease alive and poll the current fix.

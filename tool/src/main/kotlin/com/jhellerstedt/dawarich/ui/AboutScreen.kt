@@ -12,6 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import com.jhellerstedt.dawarich.TOOL_DISPLAY_NAME
 import com.jhellerstedt.dawarich.UNOFFICIAL_DISCLAIMER
+import com.jhellerstedt.dawarich.location.LocationHelper
 import com.thelightphone.sdk.LightScreen
 import com.thelightphone.sdk.LightViewModel
 import com.thelightphone.sdk.SealedLightActivity
@@ -76,7 +77,10 @@ class AboutScreen(sealedActivity: SealedLightActivity) :
                         LightText(
                             text = "Location is only tracked while this tool is open. " +
                                 "Continuous tracking (when enabled) uploads one point when " +
-                                "you open the tool; there is no background lease yet. On the " +
+                                "you open the tool, after waiting for GPS accuracy " +
+                                "(≤${LocationHelper.ACCEPTABLE_ACCURACY_METERS.toInt()}m, " +
+                                "up to ${LocationHelper.OPEN_UPLOAD_MAX_WAIT.inWholeSeconds}s); " +
+                                "there is no background lease yet. On the " +
                                 "home screen, the location fix and two nearest places refresh " +
                                 "every 30 seconds to save battery and data; Places and Upload " +
                                 "still poll about every 2 seconds.",

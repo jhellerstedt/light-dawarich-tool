@@ -43,6 +43,8 @@ class HomeViewModel(
     private var cachedPlaces: List<DawarichPlace> = emptyList()
     private var geocodeJob: Job? = null
     private var uploadedOnOpen = false
+    /** One GPS wait cycle per tool open (success or timeout with no Current fix). */
+    private var openUploadAttempted = false
     private var uploadOnOpenJob: Job? = null
 
     init {
@@ -108,7 +110,9 @@ class HomeViewModel(
 
     /**
      * Quiet once-per-open timeline upload when continuous tracking is enabled.
-     * Waits for a fix; does not retry after a network failure in the same open.
+     * Waits for a Current GPS fix with acceptable accuracy (or timeout with the
+     * best Current fix seen). Never uploads the LightOS default location.
+     * Does not retry after a network failure in the same open.
      */
     private fun maybeUploadOnOpen() {
         if (!ContinuousTracking.shouldUploadOnOpen(
@@ -119,11 +123,13 @@ class HomeViewModel(
         ) {
             return
         }
+        if (openUploadAttempted) return
         if (uploadOnOpenJob?.isActive == true) return
         uploadOnOpenJob = viewModelScope.launch {
+            openUploadAttempted = true
             val connection = settings.getConnection() ?: return@launch
             if (!settings.isAutoUploadEnabled()) return@launch
-            val fix = _uiState.value.fix ?: LocationHelper.resolveFix() ?: return@launch
+            val fix = LocationHelper.awaitAcceptableCurrentFix() ?: return@launch
             uploadedOnOpen = true
             try {
                 uploadFix(connection, fix)
