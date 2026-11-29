@@ -108,7 +108,7 @@ class HomeScreen(sealedActivity: SealedLightActivity) :
                             variant = LightTextVariant.Superfine,
                         )
                         LightText(
-                            text = viewModel.describeFix(state.fix, state.addressLabel),
+                            text = viewModel.locationLine(state),
                             variant = LightTextVariant.Copy,
                             modifier = Modifier.padding(bottom = 1f.gridUnitsAsDp()),
                         )

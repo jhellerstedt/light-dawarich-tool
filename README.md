@@ -8,11 +8,11 @@ The tool id is `com.jhellerstedt.dawarich`. The current version is in [`tool/lig
 
 You point the tool at your self-hosted Dawarich base URL (HTTP or HTTPS) and sign in from **Settings** (gear, upper right) by scanning the Account → API access QR code, or by pasting an API key. From the home screen you can:
 
-- See the current GPS fix as a nearby street address when Dawarich reverse-geocoding works (coordinates as fallback)
+- See the current GPS fix as a nearby street address when Dawarich reverse-geocoding works (coordinates as fallback); home shows `<updating …>` until Current GPS is ready, then ✅ after a successful continuous-tracking open-upload
 - Home nests the **two nearest** cached places (tap through for sync / tag filter / star; filter blank shows at most two recent tags, typing shows autocomplete)
 - Star / save a place at the current fix
 - Manually upload the current fix as a timeline point, with an optional note and tag (tag suggestions come from place tags on the server)
-- Continuous tracking (on by default; Settings toggle): upload one point when the tool opens after GPS accuracy is ready (≤50m, wait up to 20s; no background lease yet). LightOS default location is never uploaded
+- Continuous tracking (on by default; Settings toggle): upload one point when the tool opens after GPS accuracy is ready (≤50m, wait up to 20s; no background lease yet). LightOS default location is never uploaded. Home location line gets ✅ only after that open-upload succeeds
 
 Places are cached on the phone so the nearest list still opens offline. On the home screen the location fix and nearest preview refresh every **30 seconds** (`LocationHelper.HOME_POLL_INTERVAL`) to save battery and reverse-geocode traffic; Places and Upload still poll about every 2 seconds. There is no deep link into Light Directions; the tool shows address/coordinates and distance so you can open Directions yourself. The unofficial-client notice lives under **Settings → About**.
 
