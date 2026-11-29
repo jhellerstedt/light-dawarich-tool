@@ -2,8 +2,9 @@ package com.jhellerstedt.dawarich.util
 
 /**
  * Until Light supports a background location lease, "continuous tracking" means:
- * upload one quiet timeline point when the tool is opened (once per open),
- * after waiting for GPS accuracy (see [com.jhellerstedt.dawarich.location.LocationHelper]).
+ * upload one quiet timeline point each time Home is shown (tool open / resume /
+ * return to home), after waiting for GPS accuracy
+ * (see [com.jhellerstedt.dawarich.location.LocationHelper]).
  */
 object ContinuousTracking {
     const val SETTINGS_LABEL = "Continuous tracking"
