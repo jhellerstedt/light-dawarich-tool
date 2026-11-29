@@ -76,15 +76,15 @@ class AboutScreen(sealedActivity: SealedLightActivity) :
                         )
                         LightText(
                             text = "Location is only tracked while this tool is open. " +
-                                "Continuous tracking (when enabled) uploads one point when " +
-                                "you open the tool, after waiting for GPS accuracy " +
+                                "Home shows <updating …> until Current GPS is ready " +
                                 "(≤${LocationHelper.ACCEPTABLE_ACCURACY_METERS.toInt()}m, " +
-                                "up to ${LocationHelper.OPEN_UPLOAD_MAX_WAIT.inWholeSeconds}s). " +
-                                "The LightOS default location is never uploaded. " +
-                                "There is no background lease yet. On the " +
-                                "home screen, the location fix and two nearest places refresh " +
-                                "every 30 seconds to save battery and data; Places and Upload " +
-                                "still poll about every 2 seconds.",
+                                "up to ${LocationHelper.OPEN_UPLOAD_MAX_WAIT.inWholeSeconds}s; " +
+                                "never the LightOS default). Continuous tracking (when enabled) " +
+                                "then uploads one point and appends ✅ on that line when the " +
+                                "POST succeeds. There is no background lease yet. On the " +
+                                "home screen, nearest places refresh every 30 seconds to save " +
+                                "battery and data; Places and Upload still poll about every " +
+                                "2 seconds.",
                             variant = LightTextVariant.Superfine,
                         )
                     }

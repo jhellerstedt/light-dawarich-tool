@@ -6,11 +6,12 @@ import com.jhellerstedt.dawarich.api.models.DawarichPlace
 import com.jhellerstedt.dawarich.data.DawarichConnection
 import com.jhellerstedt.dawarich.data.DawarichSettings
 import com.jhellerstedt.dawarich.location.Fix
-import com.jhellerstedt.dawarich.location.FixSource
 import com.jhellerstedt.dawarich.location.LocationHelper
 import com.jhellerstedt.dawarich.util.AddressFormat
 import com.jhellerstedt.dawarich.util.ContinuousTracking
 import com.jhellerstedt.dawarich.util.Geo
+import com.jhellerstedt.dawarich.util.LocationDisplay
+import com.jhellerstedt.dawarich.util.LocationPhase
 import com.jhellerstedt.dawarich.util.PlaceDistance
 import com.thelightphone.sdk.LightViewModel
 import kotlinx.coroutines.Job
@@ -27,6 +28,10 @@ data class HomeUiState(
     val autoUploadEnabled: Boolean = true,
     val fix: Fix? = null,
     val addressLabel: String? = null,
+    /** Open-tool location line: updating → Ready (Current GPS) or Unavailable. */
+    val locationPhase: LocationPhase = LocationPhase.Updating,
+    /** True after continuous-tracking open-upload POSTs successfully. */
+    val openUploadSucceeded: Boolean = false,
     /** Up to two nearest cached places for the home preview. */
     val nearestPlaces: List<PlaceDistance> = emptyList(),
     val statusMessage: String? = null,
@@ -44,7 +49,8 @@ class HomeViewModel(
     private var geocodeJob: Job? = null
     private var uploadedOnOpen = false
     /** One GPS wait cycle per tool open (success or timeout with no Current fix). */
-    private var openUploadAttempted = false
+    private var openLocationAttempted = false
+    private var openLocationJob: Job? = null
     private var uploadOnOpenJob: Job? = null
 
     init {
@@ -58,6 +64,7 @@ class HomeViewModel(
                 maybeUploadOnOpen()
             }
         }
+        ensureOpenLocationResolve()
     }
 
     fun refreshConnection() {
@@ -71,6 +78,7 @@ class HomeViewModel(
                 )
             }
             reloadNearestPreview()
+            ensureOpenLocationResolve()
             maybeUploadOnOpen()
         }
     }
@@ -78,7 +86,16 @@ class HomeViewModel(
     fun onFix(fix: Fix?) {
         _uiState.update { it.copy(fix = fix) }
         recomputeNearest()
+        val phase = _uiState.value.locationPhase
+        if (phase == LocationPhase.Updating) {
+            // Location line stays on <updating …> until the open GPS wait finishes.
+            // Skip geocode so Default / coarse lease fixes do not flash on the line.
+            return
+        }
         if (fix != null) {
+            if (phase == LocationPhase.Unavailable && LocationHelper.isUploadableFix(fix)) {
+                _uiState.update { it.copy(locationPhase = LocationPhase.Ready) }
+            }
             requestReverseGeocode(fix)
             maybeUploadOnOpen()
         } else {
@@ -109,9 +126,51 @@ class HomeViewModel(
     }
 
     /**
+     * Once per open: show `<updating …>`, wait for an acceptable Current GPS
+     * fix (never Default), then show reverse-geocode / coordinates. Triggers
+     * quiet open-upload when continuous tracking is on.
+     */
+    private fun ensureOpenLocationResolve() {
+        if (openLocationAttempted) return
+        if (openLocationJob?.isActive == true) return
+        openLocationAttempted = true
+        openLocationJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    locationPhase = LocationPhase.Updating,
+                    openUploadSucceeded = false,
+                    statusMessage = null,
+                )
+            }
+            val fix = LocationHelper.awaitAcceptableCurrentFix()
+            if (fix == null) {
+                _uiState.update {
+                    it.copy(
+                        locationPhase = LocationPhase.Unavailable,
+                        openUploadSucceeded = false,
+                        // Location line carries "No GPS yet"; no second status row.
+                        statusMessage = null,
+                    )
+                }
+                return@launch
+            }
+            _uiState.update {
+                it.copy(
+                    locationPhase = LocationPhase.Ready,
+                    fix = fix,
+                    openUploadSucceeded = false,
+                )
+            }
+            recomputeNearest()
+            requestReverseGeocode(fix)
+            maybeUploadOnOpen()
+        }
+    }
+
+    /**
      * Quiet once-per-open timeline upload when continuous tracking is enabled.
-     * Waits for a Current GPS fix with acceptable accuracy (or timeout with the
-     * best Current fix seen). Never uploads the LightOS default location.
+     * Runs only after [ensureOpenLocationResolve] has a Ready Current fix.
+     * Never uploads the LightOS default location.
      * Does not retry after a network failure in the same open.
      */
     private fun maybeUploadOnOpen() {
@@ -123,25 +182,23 @@ class HomeViewModel(
         ) {
             return
         }
-        if (openUploadAttempted) return
+        if (_uiState.value.locationPhase != LocationPhase.Ready) return
+        val fix = _uiState.value.fix?.takeIf { LocationHelper.isUploadableFix(it) } ?: return
         if (uploadOnOpenJob?.isActive == true) return
         uploadOnOpenJob = viewModelScope.launch {
-            openUploadAttempted = true
             val connection = settings.getConnection() ?: return@launch
             if (!settings.isAutoUploadEnabled()) return@launch
-            val fix = LocationHelper.awaitAcceptableCurrentFix()
-            if (fix == null) {
-                _uiState.update {
-                    it.copy(statusMessage = LocationHelper.NO_UPLOADABLE_GPS_MESSAGE)
-                }
-                return@launch
-            }
             uploadedOnOpen = true
             try {
                 uploadFix(connection, fix)
-                // Quiet success: home keeps only the manual upload path for chrome.
+                _uiState.update { it.copy(openUploadSucceeded = true) }
             } catch (_: Exception) {
-                _uiState.update { it.copy(statusMessage = "Upload on open failed") }
+                _uiState.update {
+                    it.copy(
+                        openUploadSucceeded = false,
+                        statusMessage = "Upload on open failed",
+                    )
+                }
             }
         }
     }
@@ -186,17 +243,13 @@ class HomeViewModel(
         }
     }
 
-    fun describeFix(fix: Fix?, addressLabel: String?): String {
-        if (fix == null) return "No fix yet"
-        val source = when (fix.source) {
-            FixSource.Current -> "GPS"
-            FixSource.Default -> "default"
-        }
-        val accuracy = fix.accuracyMeters?.let { " ±${it.toInt()}m" }.orEmpty()
-        val primary = addressLabel?.takeIf { it.isNotBlank() }
-            ?: AddressFormat.coordinates(fix.latitude, fix.longitude)
-        return "$primary ($source$accuracy)"
-    }
+    fun locationLine(state: HomeUiState = _uiState.value): String =
+        LocationDisplay.format(
+            phase = state.locationPhase,
+            fix = state.fix,
+            addressLabel = state.addressLabel,
+            openUploadSucceeded = state.openUploadSucceeded,
+        )
 
     companion object {
         /** Home nested preview shows only this many nearest places. */
