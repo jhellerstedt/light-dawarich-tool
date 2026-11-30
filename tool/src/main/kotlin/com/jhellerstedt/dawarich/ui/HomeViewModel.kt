@@ -12,9 +12,12 @@ import com.jhellerstedt.dawarich.util.ContinuousTracking
 import com.jhellerstedt.dawarich.util.Geo
 import com.jhellerstedt.dawarich.util.LocationDisplay
 import com.jhellerstedt.dawarich.util.LocationPhase
+import com.jhellerstedt.dawarich.util.OpenLocationUx
 import com.jhellerstedt.dawarich.util.PlaceDistance
 import com.thelightphone.sdk.LightViewModel
+import com.thelightphone.sdk.SimpleLightScreen
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -48,8 +51,6 @@ class HomeViewModel(
     private var cachedPlaces: List<DawarichPlace> = emptyList()
     private var geocodeJob: Job? = null
     private var uploadedOnOpen = false
-    /** One GPS wait cycle per tool open (success or timeout with no Current fix). */
-    private var openLocationAttempted = false
     private var openLocationJob: Job? = null
     private var uploadOnOpenJob: Job? = null
 
@@ -64,7 +65,17 @@ class HomeViewModel(
                 maybeUploadOnOpen()
             }
         }
-        ensureOpenLocationResolve()
+        // Paint <updating …> immediately; onScreenShow restarts the full wait.
+        applyHomeEnterReset()
+    }
+
+    /**
+     * Light calls this on activity resume and when Home returns to the top of
+     * the back stack. Re-run updating → Current GPS → optional ✅ every time so
+     * a retained ViewModel never keeps painting the previous Ready point.
+     */
+    override fun onScreenShow(screen: SimpleLightScreen<Unit>) {
+        restartOpenLocationResolve()
     }
 
     fun refreshConnection() {
@@ -78,7 +89,6 @@ class HomeViewModel(
                 )
             }
             reloadNearestPreview()
-            ensureOpenLocationResolve()
             maybeUploadOnOpen()
         }
     }
@@ -125,24 +135,41 @@ class HomeViewModel(
         _uiState.update { it.copy(statusMessage = null, errorMessage = null) }
     }
 
+    private fun applyHomeEnterReset() {
+        val reset = OpenLocationUx.homeEnterReset()
+        uploadedOnOpen = OpenLocationUx.uploadLatchAfterHomeEnter()
+        uploadOnOpenJob?.cancel()
+        uploadOnOpenJob = null
+        _uiState.update {
+            it.copy(
+                locationPhase = reset.locationPhase,
+                fix = reset.fix,
+                addressLabel = reset.addressLabel,
+                openUploadSucceeded = reset.openUploadSucceeded,
+                statusMessage = reset.statusMessage,
+                nearestPlaces = emptyList(),
+            )
+        }
+    }
+
     /**
-     * Once per open: show `<updating …>`, wait for an acceptable Current GPS
-     * fix (never Default), then show reverse-geocode / coordinates. Triggers
-     * quiet open-upload when continuous tracking is on.
+     * Every home enter / tool resume: clear any previous location string, show
+     * `<updating …>` for at least [OpenLocationUx.MIN_UPDATING_VISIBLE], wait for
+     * an acceptable Current GPS fix (never Default), then reverse-geocode and
+     * trigger quiet open-upload when continuous tracking is on.
      */
-    private fun ensureOpenLocationResolve() {
-        if (openLocationAttempted) return
-        if (openLocationJob?.isActive == true) return
-        openLocationAttempted = true
+    private fun restartOpenLocationResolve() {
+        openLocationJob?.cancel()
+        applyHomeEnterReset()
         openLocationJob = viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    locationPhase = LocationPhase.Updating,
-                    openUploadSucceeded = false,
-                    statusMessage = null,
-                )
-            }
+            val startedAtMs = System.currentTimeMillis()
             val fix = LocationHelper.awaitAcceptableCurrentFix()
+            val holdMs = OpenLocationUx.holdRemainingMs(
+                elapsedMs = System.currentTimeMillis() - startedAtMs,
+            )
+            if (holdMs > 0L) {
+                delay(holdMs)
+            }
             if (fix == null) {
                 _uiState.update {
                     it.copy(
@@ -168,10 +195,10 @@ class HomeViewModel(
     }
 
     /**
-     * Quiet once-per-open timeline upload when continuous tracking is enabled.
-     * Runs only after [ensureOpenLocationResolve] has a Ready Current fix.
+     * Quiet once-per-home-enter timeline upload when continuous tracking is enabled.
+     * Runs only after [restartOpenLocationResolve] has a Ready Current fix.
      * Never uploads the LightOS default location.
-     * Does not retry after a network failure in the same open.
+     * Does not retry after a network failure in the same enter.
      */
     private fun maybeUploadOnOpen() {
         if (!ContinuousTracking.shouldUploadOnOpen(

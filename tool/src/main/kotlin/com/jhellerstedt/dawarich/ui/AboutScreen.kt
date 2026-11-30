@@ -76,7 +76,8 @@ class AboutScreen(sealedActivity: SealedLightActivity) :
                         )
                         LightText(
                             text = "Location is only tracked while this tool is open. " +
-                                "Home shows <updating …> until Current GPS is ready " +
+                                "Each time Home opens it shows <updating …> first (clears " +
+                                "any previous point), then Current GPS when ready " +
                                 "(≤${LocationHelper.ACCEPTABLE_ACCURACY_METERS.toInt()}m, " +
                                 "up to ${LocationHelper.OPEN_UPLOAD_MAX_WAIT.inWholeSeconds}s; " +
                                 "never the LightOS default). Continuous tracking (when enabled) " +
