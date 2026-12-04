@@ -219,9 +219,6 @@ class HomeScreen(sealedActivity: SealedLightActivity) :
                             LightBarButton.LightIcon(
                                 icon = LightIcons.REFRESH,
                                 onClick = {
-                                    viewModel.clearMessages()
-                                    viewModel.refreshConnection()
-                                    viewModel.reloadNearestPreview()
                                     viewModel.refreshLocation()
                                 },
                                 contentDescription = "Refresh",

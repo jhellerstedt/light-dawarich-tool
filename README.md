@@ -12,7 +12,7 @@ You point the tool at your self-hosted Dawarich base URL (HTTP or HTTPS) and sig
 - Home nests the **two nearest** cached places (tap through for sync / tag filter / star; filter blank shows at most two recent tags, typing shows autocomplete)
 - Star / save a place at the current fix
 - Manually upload the current fix as a timeline point, with an optional note and tag (tag suggestions come from place tags on the server)
-- Continuous tracking (on by default; Settings toggle): upload one point each time Home is shown after a fresh GPS fix is ready (≤50m, ≤15s old, wait up to 20s; no background lease yet). Stale cached fixes and the LightOS default location are never uploaded. Home location line gets ✅ only after that open-upload succeeds
+- Continuous tracking (on by default; Settings toggle): upload one point each time Home is shown after a fresh GPS fix is ready (≤50m, ≤15s old, wait up to 20s; no background lease yet). Stale cached fixes and the LightOS default location are never uploaded. Home location line gets ✅ only after that open-upload succeeds; tapping Home's Refresh button forces a fresh GPS fix and uploads a new point when signed in (even when continuous tracking is off)
 
 Places are cached on the phone so the nearest list still opens offline. On the home screen the location fix and nearest preview refresh every **30 seconds** (`LocationHelper.HOME_POLL_INTERVAL`) to save battery and reverse-geocode traffic; Places and Upload still poll about every 2 seconds. There is no deep link into Light Directions; the tool shows address/coordinates and distance so you can open Directions yourself. The unofficial-client notice lives under **Settings → About**.
 

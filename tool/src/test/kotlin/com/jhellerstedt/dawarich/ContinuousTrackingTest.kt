@@ -37,6 +37,30 @@ class ContinuousTrackingTest {
                 alreadyUploadedThisOpen = true,
             ),
         )
+        assertTrue(
+            ContinuousTracking.shouldUploadOnOpen(
+                enabled = false,
+                configured = true,
+                alreadyUploadedThisOpen = false,
+                forceUpload = true,
+            ),
+        )
+        assertFalse(
+            ContinuousTracking.shouldUploadOnOpen(
+                enabled = false,
+                configured = false,
+                alreadyUploadedThisOpen = false,
+                forceUpload = true,
+            ),
+        )
+        assertFalse(
+            ContinuousTracking.shouldUploadOnOpen(
+                enabled = false,
+                configured = true,
+                alreadyUploadedThisOpen = true,
+                forceUpload = true,
+            ),
+        )
     }
 
     @Test

@@ -13,7 +13,8 @@ object ContinuousTracking {
         enabled: Boolean,
         configured: Boolean,
         alreadyUploadedThisOpen: Boolean,
-    ): Boolean = enabled && configured && !alreadyUploadedThisOpen
+        forceUpload: Boolean = false,
+    ): Boolean = (enabled || forceUpload) && configured && !alreadyUploadedThisOpen
 
     /** Periodic auto-upload chrome is retired; home keeps manual upload only. */
     fun showHomeAutoUploadChrome(enabled: Boolean): Boolean = false

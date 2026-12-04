@@ -84,7 +84,8 @@ class AboutScreen(sealedActivity: SealedLightActivity) :
                                 "never stale cached fixes or the LightOS default). " +
                                 "Continuous tracking (when enabled) " +
                                 "then uploads one point and appends ✅ on that line when the " +
-                                "POST succeeds. There is no background lease yet. On the " +
+                                "POST succeeds; tapping Refresh forces a fresh GPS fix and " +
+                                "uploads a new point when signed in. There is no background lease yet. On the " +
                                 "home screen, nearest places refresh every 30 seconds to save " +
                                 "battery and data; Places and Upload still poll about every " +
                                 "2 seconds.",
