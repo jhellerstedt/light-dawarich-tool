@@ -77,10 +77,12 @@ class AboutScreen(sealedActivity: SealedLightActivity) :
                         LightText(
                             text = "Location is only tracked while this tool is open. " +
                                 "Each time Home opens it shows <updating …> first (clears " +
-                                "any previous point), then Current GPS when ready " +
+                                "any previous point), then a fresh Current GPS fix when ready " +
                                 "(≤${LocationHelper.ACCEPTABLE_ACCURACY_METERS.toInt()}m, " +
+                                "≤${LocationHelper.MAX_FIX_AGE.inWholeSeconds}s old, " +
                                 "up to ${LocationHelper.OPEN_UPLOAD_MAX_WAIT.inWholeSeconds}s; " +
-                                "never the LightOS default). Continuous tracking (when enabled) " +
+                                "never stale cached fixes or the LightOS default). " +
+                                "Continuous tracking (when enabled) " +
                                 "then uploads one point and appends ✅ on that line when the " +
                                 "POST succeeds. There is no background lease yet. On the " +
                                 "home screen, nearest places refresh every 30 seconds to save " +

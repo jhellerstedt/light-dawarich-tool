@@ -67,6 +67,30 @@ object LocationHelper {
     /** Poll cadence while waiting for open-upload accuracy (faster than home UI). */
     val OPEN_UPLOAD_POLL_INTERVAL = 1.seconds
 
+    /**
+     * Maximum age of a [FixSource.Current] fix relative to wall clock now.
+     * Rejects LightOS's cached last-known location from an earlier session so a
+     * stale previous point is never displayed as current or uploaded.
+     */
+    val MAX_FIX_AGE: Duration = 15.seconds
+
+    /**
+     * Backward clock-skew allowance between GNSS fix timestamps and device wall
+     * clock when checking whether a fix arrived for the current refresh.
+     * Pre-existing cached fixes from before [RequestLocationUpdates] are still
+     * rejected via the pre-request baseline timestamp.
+     */
+    val FRESHNESS_CLOCK_SKEW_TOLERANCE: Duration = 5.seconds
+
+    /**
+     * Forward clock-skew allowance for GNSS timestamps slightly ahead of system
+     * wall clock, while still rejecting implausible/wrong-unit future values.
+     */
+    val MAX_FUTURE_SKEW: Duration = 60.seconds
+
+    private const val EPOCH_SECONDS_MIN = 1_000_000_000L
+    private const val EPOCH_SECONDS_MAX = 99_999_999_999L
+
     suspend fun hasFineLocationPermission(): Boolean {
         val result = checkPermission(Manifest.permission.ACCESS_FINE_LOCATION).asKotlinResult
         return result
@@ -91,9 +115,48 @@ object LocationHelper {
             latitude = lat,
             longitude = lon,
             accuracyMeters = response.accuracyMeters,
-            timestampMs = response.timestampMs,
+            timestampMs = normalizeTimestampMs(response.timestampMs),
             source = FixSource.Current,
         )
+    }
+
+    /**
+     * Normalize a LightOS fix timestamp to Unix epoch milliseconds, or return
+     * null when missing/non-positive. Converts Unix epoch seconds (10–11 digits,
+     * 2001..5138) to milliseconds if a LightOS build omits millisecond precision.
+     */
+    fun normalizeTimestampMs(rawTimestamp: Long?): Long? {
+        if (rawTimestamp == null || rawTimestamp <= 0L) return null
+        return if (rawTimestamp in EPOCH_SECONDS_MIN..EPOCH_SECONDS_MAX) {
+            rawTimestamp * 1_000L
+        } else {
+            rawTimestamp
+        }
+    }
+
+    /**
+     * True when [fix] carries a valid timestamp that is:
+     * - recent relative to [nowMs] (age <= [maxAge] and not further than
+     *   [maxFutureSkew] ahead of wall clock),
+     * - at or after [minTimestampMs] when provided (e.g. refresh start minus
+     *   [FRESHNESS_CLOCK_SKEW_TOLERANCE]), and
+     * - strictly newer than [afterTimestampMs] when provided (e.g. the
+     *   pre-existing cached LightOS fix seen before requesting updates).
+     */
+    fun isFreshFix(
+        fix: Fix,
+        nowMs: Long = System.currentTimeMillis(),
+        maxAge: Duration = MAX_FIX_AGE,
+        minTimestampMs: Long? = null,
+        afterTimestampMs: Long? = null,
+        maxFutureSkew: Duration = MAX_FUTURE_SKEW,
+    ): Boolean {
+        val fixTimeMs = normalizeTimestampMs(fix.timestampMs) ?: return false
+        if (nowMs - fixTimeMs > maxAge.inWholeMilliseconds) return false
+        if (fixTimeMs - nowMs > maxFutureSkew.inWholeMilliseconds) return false
+        if (minTimestampMs != null && fixTimeMs < minTimestampMs) return false
+        if (afterTimestampMs != null && fixTimeMs <= afterTimestampMs) return false
+        return true
     }
 
     /**
@@ -115,24 +178,49 @@ object LocationHelper {
     fun isDefaultFix(fix: Fix): Boolean = fix.source == FixSource.Default
 
     /**
-     * True when [fix] is a live GPS reading with reported accuracy at or under
-     * [acceptableAccuracyMeters]. Default-location fallbacks and null accuracy
-     * are never acceptable for Dawarich timeline / place POSTs.
+     * True when [fix] is a fresh, live GPS reading with reported accuracy at or
+     * under [acceptableAccuracyMeters]. Default-location fallbacks, missing
+     * accuracy, missing/invalid timestamps, and stale cached fixes are never
+     * acceptable for Dawarich timeline / place POSTs or Home's Ready line.
      */
     fun isAcceptableForOpenUpload(
         fix: Fix,
         acceptableAccuracyMeters: Double = ACCEPTABLE_ACCURACY_METERS,
+        nowMs: Long = System.currentTimeMillis(),
+        maxAge: Duration = MAX_FIX_AGE,
+        minTimestampMs: Long? = null,
+        afterTimestampMs: Long? = null,
     ): Boolean {
         if (fix.source != FixSource.Current) return false
         val accuracy = fix.accuracyMeters ?: return false
-        return accuracy.isFinite() && accuracy >= 0.0 && accuracy <= acceptableAccuracyMeters
+        if (!accuracy.isFinite() || accuracy < 0.0 || accuracy > acceptableAccuracyMeters) {
+            return false
+        }
+        return isFreshFix(
+            fix = fix,
+            nowMs = nowMs,
+            maxAge = maxAge,
+            minTimestampMs = minTimestampMs,
+            afterTimestampMs = afterTimestampMs,
+        )
     }
 
     /** Alias of [isAcceptableForOpenUpload] for manual upload / star-here paths. */
     fun isUploadableFix(
         fix: Fix,
         acceptableAccuracyMeters: Double = ACCEPTABLE_ACCURACY_METERS,
-    ): Boolean = isAcceptableForOpenUpload(fix, acceptableAccuracyMeters)
+        nowMs: Long = System.currentTimeMillis(),
+        maxAge: Duration = MAX_FIX_AGE,
+        minTimestampMs: Long? = null,
+        afterTimestampMs: Long? = null,
+    ): Boolean = isAcceptableForOpenUpload(
+        fix = fix,
+        acceptableAccuracyMeters = acceptableAccuracyMeters,
+        nowMs = nowMs,
+        maxAge = maxAge,
+        minTimestampMs = minTimestampMs,
+        afterTimestampMs = afterTimestampMs,
+    )
 
     /**
      * Keep the Current fix with the smaller (better) [Fix.accuracyMeters].
@@ -152,39 +240,84 @@ object LocationHelper {
     }
 
     /**
-     * Request location updates and poll [GetCurrentLocation] until accuracy is
-     * acceptable or [maxWait] elapses. Does **not** release the lease (home /
-     * screen owners still call [ReleaseLocationUpdates]).
+     * Request location updates and poll [GetCurrentLocation] until a genuinely
+     * fresh, accurate Current fix arrives or [maxWait] elapses. Does **not**
+     * release the lease (home / screen owners still call [ReleaseLocationUpdates]).
      *
-     * Returns an acceptable Current fix as soon as one appears; on timeout
-     * returns **null** (does not fall back to a coarse Current or
-     * [FixSource.Default]). Callers should surface [NO_UPLOADABLE_GPS_MESSAGE].
+     * Snapshots any pre-existing LightOS cached fix before calling
+     * [RequestLocationUpdates] and rejects both that cached timestamp and any
+     * stale timestamp outside [maxFixAge] / [clockSkewTolerance], so LightOS's
+     * cached previous location is never returned as current.
      *
-     * Mirrors Light Directions / ui-demo readiness: ask LightOS to listen, then
-     * wait for a fix that reports accuracy rather than uploading the first
-     * cached or default coordinate.
+     * On timeout returns **null** (never falls back to a stale cached fix,
+     * coarse Current fix, or [FixSource.Default]).
      */
     suspend fun awaitAcceptableCurrentFix(
         maxWait: Duration = OPEN_UPLOAD_MAX_WAIT,
         pollInterval: Duration = OPEN_UPLOAD_POLL_INTERVAL,
         acceptableAccuracyMeters: Double = ACCEPTABLE_ACCURACY_METERS,
+        maxFixAge: Duration = MAX_FIX_AGE,
+        clockSkewTolerance: Duration = FRESHNESS_CLOCK_SKEW_TOLERANCE,
     ): Fix? {
         if (!hasFineLocationPermission()) return null
+        return awaitAcceptableCurrentFixInternal(
+            maxWait = maxWait,
+            pollInterval = pollInterval,
+            acceptableAccuracyMeters = acceptableAccuracyMeters,
+            maxFixAge = maxFixAge,
+            clockSkewTolerance = clockSkewTolerance,
+            requestUpdates = {
+                callRemoteServiceMethod(LightServiceMethod.RequestLocationUpdates, Unit)
+            },
+            fetchCurrentFix = { getCurrentFixOrNull() },
+            nowMs = { System.currentTimeMillis() },
+            elapsedMs = { System.nanoTime() / 1_000_000L },
+            sleep = { delay(it) },
+        )
+    }
 
-        callRemoteServiceMethod(LightServiceMethod.RequestLocationUpdates, Unit)
+    internal suspend fun awaitAcceptableCurrentFixInternal(
+        maxWait: Duration = OPEN_UPLOAD_MAX_WAIT,
+        pollInterval: Duration = OPEN_UPLOAD_POLL_INTERVAL,
+        acceptableAccuracyMeters: Double = ACCEPTABLE_ACCURACY_METERS,
+        maxFixAge: Duration = MAX_FIX_AGE,
+        clockSkewTolerance: Duration = FRESHNESS_CLOCK_SKEW_TOLERANCE,
+        requestUpdates: suspend () -> Unit,
+        fetchCurrentFix: suspend () -> Fix?,
+        nowMs: () -> Long = { System.currentTimeMillis() },
+        elapsedMs: () -> Long = nowMs,
+        sleep: suspend (Long) -> Unit = { delay(it) },
+    ): Fix? {
+        val startedAtMs = nowMs()
+        val initialFix = fetchCurrentFix()
+        val baselineTimestampMs = normalizeTimestampMs(initialFix?.timestampMs)
+            ?.takeIf { it <= startedAtMs + MAX_FUTURE_SKEW.inWholeMilliseconds }
+        val minTimestampMs = startedAtMs - clockSkewTolerance.inWholeMilliseconds
 
-        val deadlineNs = System.nanoTime() + maxWait.inWholeNanoseconds
+        requestUpdates()
+
+        val startElapsedMs = elapsedMs()
+        val deadlineElapsedMs = startElapsedMs + maxWait.inWholeMilliseconds
+        val pollMs = pollInterval.inWholeMilliseconds.coerceAtLeast(1L)
+
         while (true) {
-            val fix = getCurrentFixOrNull()
-            if (fix != null && isAcceptableForOpenUpload(fix, acceptableAccuracyMeters)) {
+            val fix = fetchCurrentFix()
+            if (fix != null && isAcceptableForOpenUpload(
+                    fix = fix,
+                    acceptableAccuracyMeters = acceptableAccuracyMeters,
+                    nowMs = nowMs(),
+                    maxAge = maxFixAge,
+                    minTimestampMs = minTimestampMs,
+                    afterTimestampMs = baselineTimestampMs,
+                )
+            ) {
                 return fix
             }
-            val remainingNs = deadlineNs - System.nanoTime()
-            if (remainingNs <= 0L) break
-            val sleepMs = minOf(pollInterval.inWholeMilliseconds, remainingNs / 1_000_000L)
-                .coerceAtLeast(0L)
-            if (sleepMs == 0L) break
-            delay(sleepMs)
+            val remainingMs = deadlineElapsedMs - elapsedMs()
+            if (remainingMs <= 0L) break
+            val sleepMs = minOf(pollMs, remainingMs)
+            if (sleepMs <= 0L) break
+            sleep(sleepMs)
         }
         return null
     }

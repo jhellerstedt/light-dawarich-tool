@@ -11,6 +11,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import com.jhellerstedt.dawarich.DawarichServices
@@ -46,6 +48,20 @@ class HomeScreen(sealedActivity: SealedLightActivity) :
     override fun createViewModel(): HomeViewModel =
         HomeViewModel(DawarichServices.settings(lightContext))
 
+    private var isScreenVisible by mutableStateOf(false)
+
+    override fun willShow() {
+        isScreenVisible = true
+    }
+
+    override fun willHide() {
+        isScreenVisible = false
+    }
+
+    override fun onAppPause() {
+        isScreenVisible = false
+    }
+
     @Composable
     override fun Content() {
         val themeColors by LightThemeController.colors.collectAsState()
@@ -54,14 +70,13 @@ class HomeScreen(sealedActivity: SealedLightActivity) :
             Manifest.permission.ACCESS_FINE_LOCATION,
         )
 
-        LaunchedEffect(Unit) {
+        LaunchedEffect(isScreenVisible) {
+            if (!isScreenVisible) return@LaunchedEffect
             viewModel.refreshConnection()
             if (!LocationHelper.hasFineLocationPermission()) {
                 permissionLauncher?.launch()
+                return@LaunchedEffect
             }
-        }
-
-        LaunchedEffect(Unit) {
             LocationHelper.withLocationLease(
                 onFix = { viewModel.onFix(it) },
                 pollInterval = LocationHelper.HOME_POLL_INTERVAL,
@@ -207,7 +222,7 @@ class HomeScreen(sealedActivity: SealedLightActivity) :
                                     viewModel.clearMessages()
                                     viewModel.refreshConnection()
                                     viewModel.reloadNearestPreview()
-                                    state.fix?.let { viewModel.onFix(it) }
+                                    viewModel.refreshLocation()
                                 },
                                 contentDescription = "Refresh",
                             ),

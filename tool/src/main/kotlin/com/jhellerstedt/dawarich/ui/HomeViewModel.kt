@@ -53,6 +53,7 @@ class HomeViewModel(
     private var uploadedOnOpen = false
     private var openLocationJob: Job? = null
     private var uploadOnOpenJob: Job? = null
+    private var openMinFreshTimestampMs: Long? = null
 
     init {
         viewModelScope.launch {
@@ -78,6 +79,19 @@ class HomeViewModel(
         restartOpenLocationResolve()
     }
 
+    override fun onScreenHide(screen: SimpleLightScreen<Unit>) {
+        openLocationJob?.cancel()
+    }
+
+    override fun onAppPause() {
+        openLocationJob?.cancel()
+    }
+
+    /** Manual refresh from the Home bottom bar: re-run fresh GPS acquisition. */
+    fun refreshLocation() {
+        restartOpenLocationResolve()
+    }
+
     fun refreshConnection() {
         viewModelScope.launch {
             val connection = settings.getConnection()
@@ -94,23 +108,27 @@ class HomeViewModel(
     }
 
     fun onFix(fix: Fix?) {
-        _uiState.update { it.copy(fix = fix) }
-        recomputeNearest()
-        val phase = _uiState.value.locationPhase
-        if (phase == LocationPhase.Updating) {
-            // Location line stays on <updating …> until the open GPS wait finishes.
-            // Skip geocode so Default / coarse lease fixes do not flash on the line.
+        val state = _uiState.value
+        if (!OpenLocationUx.shouldAcceptLeaseFix(
+                phase = state.locationPhase,
+                currentFix = state.fix,
+                incomingFix = fix,
+                minTimestampMs = openMinFreshTimestampMs,
+            )
+        ) {
             return
         }
-        if (fix != null) {
-            if (phase == LocationPhase.Unavailable && LocationHelper.isUploadableFix(fix)) {
-                _uiState.update { it.copy(locationPhase = LocationPhase.Ready) }
-            }
-            requestReverseGeocode(fix)
-            maybeUploadOnOpen()
-        } else {
-            _uiState.update { it.copy(addressLabel = null) }
+        val acceptedFix = fix ?: return
+        val wasUnavailable = state.locationPhase == LocationPhase.Unavailable
+        _uiState.update {
+            it.copy(
+                fix = acceptedFix,
+                locationPhase = if (wasUnavailable) LocationPhase.Ready else it.locationPhase,
+            )
         }
+        recomputeNearest()
+        requestReverseGeocode(acceptedFix)
+        maybeUploadOnOpen()
     }
 
     /** Reload cached places and refresh the two-nearest home preview. */
@@ -161,8 +179,10 @@ class HomeViewModel(
     private fun restartOpenLocationResolve() {
         openLocationJob?.cancel()
         applyHomeEnterReset()
+        val startedAtMs = System.currentTimeMillis()
+        openMinFreshTimestampMs =
+            startedAtMs - LocationHelper.FRESHNESS_CLOCK_SKEW_TOLERANCE.inWholeMilliseconds
         openLocationJob = viewModelScope.launch {
-            val startedAtMs = System.currentTimeMillis()
             val fix = LocationHelper.awaitAcceptableCurrentFix()
             val holdMs = OpenLocationUx.holdRemainingMs(
                 elapsedMs = System.currentTimeMillis() - startedAtMs,
@@ -197,7 +217,7 @@ class HomeViewModel(
     /**
      * Quiet once-per-home-enter timeline upload when continuous tracking is enabled.
      * Runs only after [restartOpenLocationResolve] has a Ready Current fix.
-     * Never uploads the LightOS default location.
+     * Never uploads stale cached fixes or the LightOS default location.
      * Does not retry after a network failure in the same enter.
      */
     private fun maybeUploadOnOpen() {
@@ -210,7 +230,9 @@ class HomeViewModel(
             return
         }
         if (_uiState.value.locationPhase != LocationPhase.Ready) return
-        val fix = _uiState.value.fix?.takeIf { LocationHelper.isUploadableFix(it) } ?: return
+        val fix = _uiState.value.fix?.takeIf {
+            LocationHelper.isUploadableFix(it, minTimestampMs = openMinFreshTimestampMs)
+        } ?: return
         if (uploadOnOpenJob?.isActive == true) return
         uploadOnOpenJob = viewModelScope.launch {
             val connection = settings.getConnection() ?: return@launch
@@ -254,7 +276,9 @@ class HomeViewModel(
     private suspend fun uploadFix(connection: DawarichConnection, fix: Fix) {
         val client = settings.openClient(connection)
         try {
-            val timestamp = Instant.ofEpochMilli(fix.timestampMs ?: System.currentTimeMillis())
+            val timestamp = Instant.ofEpochMilli(
+                LocationHelper.normalizeTimestampMs(fix.timestampMs) ?: System.currentTimeMillis(),
+            )
             client.uploadTimelinePoints(
                 listOf(
                     TimelinePointInput(

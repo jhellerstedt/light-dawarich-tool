@@ -132,7 +132,8 @@ class UploadPointViewModel(
             val client = settings.openClient(connection)
             try {
                 val timestamp = Instant.ofEpochMilli(
-                    currentFix.timestampMs ?: System.currentTimeMillis(),
+                    LocationHelper.normalizeTimestampMs(currentFix.timestampMs)
+                        ?: System.currentTimeMillis(),
                 )
                 val timestampIso = DateTimeFormatter.ISO_INSTANT.format(timestamp)
                 client.uploadTimelinePoints(
