@@ -1,6 +1,7 @@
 package com.jhellerstedt.dawarich.util
 
 import com.jhellerstedt.dawarich.location.Fix
+import com.jhellerstedt.dawarich.location.LocationHelper
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -10,7 +11,8 @@ import kotlin.time.Duration.Companion.milliseconds
  * Light keeps [com.jhellerstedt.dawarich.ui.HomeViewModel] alive across activity
  * pause and back-stack hide/show. Each enter must clear the previous location
  * string, paint `<updating …>` long enough to read on e-ink, then wait for a
- * fresh Current GPS (never Default / never the prior Ready paint).
+ * fresh Current GPS (never Default / never the prior Ready paint / never a
+ * stale cached LightOS fix).
  */
 object OpenLocationUx {
     /**
@@ -45,4 +47,41 @@ object OpenLocationUx {
      * Always false so continuous tracking can POST again for this enter.
      */
     fun uploadLatchAfterHomeEnter(): Boolean = false
+
+    /**
+     * Whether a periodic lease poll [incomingFix] should update Home's location state.
+     *
+     * - During [LocationPhase.Updating], the active open-resolve wait owns location state.
+     * - During [LocationPhase.Unavailable], only a genuinely fresh uploadable Current fix
+     *   (not a stale cached fix or Default) may promote Home to [LocationPhase.Ready].
+     * - During [LocationPhase.Ready], only a strictly newer fresh Current fix replaces the
+     *   displayed fix so a stale cache hit or Default fallback cannot regress the location line.
+     */
+    fun shouldAcceptLeaseFix(
+        phase: LocationPhase,
+        currentFix: Fix?,
+        incomingFix: Fix?,
+        minTimestampMs: Long? = null,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Boolean {
+        if (phase == LocationPhase.Updating) return false
+        if (incomingFix == null) return false
+        if (!LocationHelper.isUploadableFix(
+                fix = incomingFix,
+                nowMs = nowMs,
+                minTimestampMs = minTimestampMs,
+            )
+        ) {
+            return false
+        }
+        if (phase == LocationPhase.Ready && currentFix != null) {
+            val currentTs = LocationHelper.normalizeTimestampMs(currentFix.timestampMs)
+            val incomingTs = LocationHelper.normalizeTimestampMs(incomingFix.timestampMs)
+                ?: return false
+            if (currentTs != null && incomingTs <= currentTs) {
+                return false
+            }
+        }
+        return true
+    }
 }
