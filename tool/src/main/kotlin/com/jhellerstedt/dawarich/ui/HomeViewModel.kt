@@ -250,9 +250,15 @@ class HomeViewModel internal constructor(
      * Every home enter / tool resume / explicit Refresh: clear any previous
      * location string, show `<updating …>` for at least
      * [OpenLocationUx.MIN_UPDATING_VISIBLE], wait for an acceptable fresh
-     * Current GPS fix (never stale cached or Default), then reverse-geocode,
-     * refresh nearest places, and upload when continuous tracking is on or
-     * [forceUpload] is true (explicit Refresh tap).
+     * Current GPS fix (never stale cached or Default), then mark
+     * [LocationPhase.Ready] (coordinates on the location line), reverse-geocode
+     * in the background for an optional place label, refresh nearest places,
+     * and upload when continuous tracking is on or [forceUpload] is true
+     * (explicit Refresh tap).
+     *
+     * Reverse-geocode null / blank / error must not keep `<updating …>`, block
+     * the coordinate fallback, or gate the timeline upload — airport tarmac
+     * and other no-nearest-address cases still leave Updating once GPS is good.
      */
     private fun restartOpenLocationResolve(forceUpload: Boolean) {
         openLocationJob?.cancel()
@@ -350,6 +356,11 @@ class HomeViewModel internal constructor(
         }
     }
 
+    /**
+     * Best-effort nearby address for the Ready location line. Never changes
+     * [LocationPhase]; failures leave [HomeUiState.addressLabel] null so
+     * [LocationDisplay] keeps showing GPS coordinates.
+     */
     private fun requestReverseGeocode(fix: Fix) {
         geocodeJob?.cancel()
         geocodeJob = viewModelScope.launch {

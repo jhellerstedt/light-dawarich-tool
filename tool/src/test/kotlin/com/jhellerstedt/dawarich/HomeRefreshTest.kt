@@ -325,4 +325,107 @@ class HomeRefreshTest {
         assertEquals("Pitt St (GPS ±9m)", vm.locationLine())
         assertEquals("Upload failed", vm.uiState.value.statusMessage)
     }
+
+    @Test
+    fun openWithNullReverseGeocodeShowsCoordsExitsUpdatingAndUploads() = runTest(testDispatcher) {
+        var now = 1_796_000_000_000L
+        val freshFix = Fix(-33.9461, 151.1772, accuracyMeters = 8.0, timestampMs = now + 400L, source = FixSource.Current)
+        val gateway = FakeHomeGateway(
+            initialAutoUpload = true,
+            onAwaitFix = {
+                now = freshFix.timestampMs!!
+                freshFix
+            },
+            onReverseGeocode = { _, _ -> null },
+        )
+        val vm = HomeViewModel(gateway = gateway, nowMs = { now }, sleep = { now += it })
+
+        assertEquals(LocationPhase.Updating, vm.uiState.value.locationPhase)
+        assertEquals(LocationDisplay.UPDATING, vm.locationLine())
+
+        vm.onHomeShown()
+        advanceUntilIdle()
+
+        assertEquals(LocationPhase.Ready, vm.uiState.value.locationPhase)
+        assertEquals(freshFix, vm.uiState.value.fix)
+        assertNull(vm.uiState.value.addressLabel)
+        assertEquals(listOf(freshFix), gateway.uploadedFixes)
+        assertEquals(listOf(freshFix), gateway.geocodedFixes)
+        assertTrue(vm.uiState.value.openUploadSucceeded)
+        assertEquals("-33.94610, 151.17720 (GPS ±8m) ✅", vm.locationLine())
+        assertFalse(vm.locationLine().contains(LocationDisplay.UPDATING))
+        assertNull(vm.uiState.value.statusMessage)
+    }
+
+    @Test
+    fun openWithBlankOrErrorReverseGeocodeStillReadyCoordsAndUpload() = runTest(testDispatcher) {
+        var now = 1_796_000_000_000L
+        val blankFix = Fix(-33.9461, 151.1772, accuracyMeters = 7.0, timestampMs = now + 300L, source = FixSource.Current)
+        val errorFix = Fix(-33.9470, 151.1780, accuracyMeters = 5.0, timestampMs = now + 4_000L, source = FixSource.Current)
+        val queued = ArrayDeque(listOf(blankFix, errorFix))
+        val gateway = FakeHomeGateway(
+            initialAutoUpload = true,
+            onAwaitFix = {
+                val next = queued.removeFirst()
+                now = next.timestampMs!!
+                next
+            },
+            onReverseGeocode = { _, fix ->
+                if (fix == blankFix) {
+                    "   "
+                } else {
+                    throw RuntimeException("nearby places unavailable")
+                }
+            },
+        )
+        val vm = HomeViewModel(gateway = gateway, nowMs = { now }, sleep = { now += it })
+
+        vm.onHomeShown()
+        advanceUntilIdle()
+        assertEquals(LocationPhase.Ready, vm.uiState.value.locationPhase)
+        assertEquals("   ", vm.uiState.value.addressLabel)
+        assertEquals(listOf(blankFix), gateway.uploadedFixes)
+        assertEquals("-33.94610, 151.17720 (GPS ±7m) ✅", vm.locationLine())
+
+        now += 2_000L
+        vm.refreshLocation()
+        advanceUntilIdle()
+        assertEquals(LocationPhase.Ready, vm.uiState.value.locationPhase)
+        assertNull(vm.uiState.value.addressLabel)
+        assertEquals(listOf(blankFix, errorFix), gateway.uploadedFixes)
+        assertEquals("-33.94700, 151.17800 (GPS ±5m) ✅", vm.locationLine())
+        assertFalse(vm.locationLine().contains(LocationDisplay.UPDATING))
+        assertNull(vm.uiState.value.statusMessage)
+    }
+
+    @Test
+    fun leasePromotionWithoutAddressShowsCoordsAndUploadsWhenTrackingOn() = runTest(testDispatcher) {
+        var now = 1_796_000_000_000L
+        val gateway = FakeHomeGateway(
+            initialAutoUpload = true,
+            onAwaitFix = {
+                now += 20_000L
+                null
+            },
+            onReverseGeocode = { _, _ -> null },
+        )
+        val vm = HomeViewModel(gateway = gateway, nowMs = { now }, sleep = { now += it })
+
+        vm.onHomeShown()
+        advanceUntilIdle()
+        assertEquals(LocationPhase.Unavailable, vm.uiState.value.locationPhase)
+        assertTrue(gateway.uploadedFixes.isEmpty())
+
+        val laterFix = Fix(-33.9461, 151.1772, accuracyMeters = 11.0, timestampMs = now + 1_000L, source = FixSource.Current)
+        now += 1_000L
+        vm.onFix(laterFix)
+        advanceUntilIdle()
+
+        assertEquals(LocationPhase.Ready, vm.uiState.value.locationPhase)
+        assertEquals(laterFix, vm.uiState.value.fix)
+        assertNull(vm.uiState.value.addressLabel)
+        assertEquals(listOf(laterFix), gateway.uploadedFixes)
+        assertTrue(vm.uiState.value.openUploadSucceeded)
+        assertEquals("-33.94610, 151.17720 (GPS ±11m) ✅", vm.locationLine())
+    }
 }

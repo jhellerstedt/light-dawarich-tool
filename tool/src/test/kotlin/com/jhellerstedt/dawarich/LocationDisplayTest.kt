@@ -77,4 +77,33 @@ class LocationDisplayTest {
             ),
         )
     }
+
+    @Test
+    fun readyFallsBackToCoordinatesWhenAddressBlank() {
+        for (blank in listOf("", "   ", "\t")) {
+            assertEquals(
+                "-37.81360, 144.96310 (GPS ±12m)",
+                LocationDisplay.format(
+                    phase = LocationPhase.Ready,
+                    fix = currentFix,
+                    addressLabel = blank,
+                    openUploadSucceeded = false,
+                ),
+                "blank addressLabel=$blank",
+            )
+        }
+    }
+
+    @Test
+    fun readyCoordsCanCarryUploadMarkWithoutAddress() {
+        assertEquals(
+            "-37.81360, 144.96310 (GPS ±12m) ✅",
+            LocationDisplay.format(
+                phase = LocationPhase.Ready,
+                fix = currentFix,
+                addressLabel = null,
+                openUploadSucceeded = true,
+            ),
+        )
+    }
 }
