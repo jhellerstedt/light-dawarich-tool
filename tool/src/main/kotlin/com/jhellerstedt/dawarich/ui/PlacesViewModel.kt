@@ -9,6 +9,7 @@ import com.jhellerstedt.dawarich.data.DawarichSettings
 import com.jhellerstedt.dawarich.location.Fix
 import com.jhellerstedt.dawarich.location.LocationHelper
 import com.jhellerstedt.dawarich.util.Geo
+import com.jhellerstedt.dawarich.util.NearbyDefaults
 import com.jhellerstedt.dawarich.util.PlaceDistance
 import com.jhellerstedt.dawarich.util.TagSuggest
 import com.thelightphone.sdk.LightViewModel
@@ -24,6 +25,7 @@ data class PlacesUiState(
     val usingCache: Boolean = false,
     val filterTagQuery: String = "",
     val recentFilterTags: List<String> = emptyList(),
+    val preferredNearbyTags: List<String> = listOf("", ""),
     val tagSuggestions: List<String> = emptyList(),
     val busy: Boolean = false,
     val statusMessage: String? = null,
@@ -44,10 +46,12 @@ class PlacesViewModel(
             allPlaces = settings.loadCachedPlaces()
             knownTags = settings.loadCachedTags()
             val recent = settings.loadRecentFilterTags()
+            val preferred = settings.loadPreferredNearbyTags()
             _uiState.update {
                 it.copy(
                     usingCache = allPlaces.isNotEmpty(),
                     recentFilterTags = recent,
+                    preferredNearbyTags = preferred,
                 )
             }
             refreshSuggestions()
@@ -210,16 +214,17 @@ class PlacesViewModel(
                     tags = knownTags,
                     query = state.filterTagQuery,
                     recent = state.recentFilterTags,
-                    limit = 8,
+                    limit = 2,
                 ),
             )
         }
     }
 
     private fun recompute() {
-        val fix = _uiState.value.fix
+        val state = _uiState.value
+        val fix = state.fix
         val origin = fix?.toLatLng()
-        val query = _uiState.value.filterTagQuery.trim()
+        val query = state.filterTagQuery.trim()
         val tagId = TagSuggest.resolveId(knownTags, query)
         val tagIds = if (query.isEmpty()) {
             emptySet()
@@ -238,6 +243,17 @@ class PlacesViewModel(
             filtered
                 .sortedBy { it.name.lowercase() }
                 .map { PlaceDistance(it, Double.POSITIVE_INFINITY) }
+        } else if (query.isEmpty() && NearbyDefaults.hasPreferences(state.preferredNearbyTags)) {
+            // Preferred nearby first (closest per preferred tag), then remaining by distance.
+            val preferred = NearbyDefaults.select(
+                origin = origin,
+                places = allPlaces,
+                preferredTagNames = state.preferredNearbyTags,
+            )
+            val preferredIds = preferred.map { it.place.id }.toSet()
+            val rest = Geo.nearestPlaces(origin, allPlaces)
+                .filterNot { it.place.id in preferredIds }
+            preferred + rest
         } else {
             Geo.nearestPlaces(origin, allPlaces, tagIds = tagIds)
         }

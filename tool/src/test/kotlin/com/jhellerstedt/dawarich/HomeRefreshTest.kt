@@ -1,6 +1,7 @@
 package com.jhellerstedt.dawarich
 
 import com.jhellerstedt.dawarich.api.models.DawarichPlace
+import com.jhellerstedt.dawarich.api.models.DawarichTag
 import com.jhellerstedt.dawarich.data.DawarichConnection
 import com.jhellerstedt.dawarich.location.Fix
 import com.jhellerstedt.dawarich.location.FixSource
@@ -48,6 +49,7 @@ class HomeRefreshTest {
         ),
         initialAutoUpload: Boolean = true,
         var cachedPlaces: List<DawarichPlace> = emptyList(),
+        var preferredNearbyTags: List<String> = listOf("", ""),
         var onAwaitFix: suspend () -> Fix? = { null },
         var onReverseGeocode: suspend (DawarichConnection, Fix) -> String? = { _, _ -> null },
         var onUpload: suspend (DawarichConnection, Fix) -> Unit = { _, _ -> },
@@ -69,6 +71,8 @@ class HomeRefreshTest {
         override suspend fun isAutoUploadEnabled(): Boolean = autoUploadFlow.value
 
         override suspend fun loadCachedPlaces(): List<DawarichPlace> = cachedPlaces
+
+        override suspend fun loadPreferredNearbyTags(): List<String> = preferredNearbyTags
 
         override suspend fun awaitAcceptableCurrentFix(): Fix? {
             awaitFixCalls++
@@ -427,5 +431,59 @@ class HomeRefreshTest {
         assertEquals(listOf(laterFix), gateway.uploadedFixes)
         assertTrue(vm.uiState.value.openUploadSucceeded)
         assertEquals("-33.94610, 151.17720 (GPS ±11m) ✅", vm.locationLine())
+    }
+
+    @Test
+    fun nearestPreviewUsesPreferredNearbyTagsWhenSet() = runTest(testDispatcher) {
+        var now = 1_796_000_000_000L
+        val fix = Fix(-33.8688, 151.2093, accuracyMeters = 8.0, timestampMs = now + 500L, source = FixSource.Current)
+        val starred = DawarichTag(id = 1, name = "Starred")
+        val potential = DawarichTag(id = 2, name = "Potential")
+        val gateway = FakeHomeGateway(
+            initialAutoUpload = false,
+            preferredNearbyTags = listOf("Starred", "Potential"),
+            cachedPlaces = listOf(
+                DawarichPlace(
+                    id = 1,
+                    name = "Closest Cafe",
+                    latitude = -33.8689,
+                    longitude = 151.2093,
+                    tags = listOf(DawarichTag(id = 3, name = "Cafe")),
+                ),
+                DawarichPlace(
+                    id = 2,
+                    name = "Far Starred",
+                    latitude = -33.8800,
+                    longitude = 151.2093,
+                    tags = listOf(starred),
+                ),
+                DawarichPlace(
+                    id = 3,
+                    name = "Near Starred",
+                    latitude = -33.8700,
+                    longitude = 151.2093,
+                    tags = listOf(starred),
+                ),
+                DawarichPlace(
+                    id = 4,
+                    name = "Near Potential",
+                    latitude = -33.8720,
+                    longitude = 151.2093,
+                    tags = listOf(potential),
+                ),
+            ),
+            onAwaitFix = {
+                now = fix.timestampMs!!
+                fix
+            },
+        )
+        val vm = HomeViewModel(gateway = gateway, nowMs = { now }, sleep = { now += it })
+        vm.onHomeShown()
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf("Near Starred", "Near Potential"),
+            vm.uiState.value.nearestPlaces.map { it.place.name },
+        )
     }
 }

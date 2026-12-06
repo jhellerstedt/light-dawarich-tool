@@ -28,6 +28,26 @@ class TagSuggestTest {
     }
 
     @Test
+    fun prefixQueryRanksStarredAboveContainsOnlyHits() {
+        val inventory = listOf(
+            DawarichTag(id = 1, name = "Cafe"),
+            DawarichTag(id = 2, name = "Starred"),
+            DawarichTag(id = 3, name = "Street"),
+            DawarichTag(id = 4, name = "Host"),
+            DawarichTag(id = 5, name = "Potential"),
+        )
+        // "st" → prefix hits first (Starred, Street), contains-only (Host) after.
+        assertEquals(
+            listOf("Starred", "Street", "Host"),
+            TagSuggest.filterNames(inventory, "st"),
+        )
+        assertEquals(
+            listOf("Starred", "Street"),
+            TagSuggest.filterSuggestions(inventory, query = "st", limit = 2),
+        )
+    }
+
+    @Test
     fun resolveByNameIgnoresCase() {
         assertEquals(1, TagSuggest.resolveId(tags, "cafe"))
         assertEquals(null, TagSuggest.resolveId(tags, "unknown"))
@@ -75,11 +95,16 @@ class TagSuggestTest {
     }
 
     @Test
-    fun filterSuggestionsTypedQueryIsAutocompleteOnly() {
+    fun filterSuggestionsTypedQueryIsAutocompleteOnlyCappedAtTwo() {
         val recent = listOf("Park", "Cafe")
         assertEquals(
             listOf("Cafe", "Coffee"),
-            TagSuggest.filterSuggestions(tags, query = "c", recent = recent, limit = 8),
+            TagSuggest.filterSuggestions(tags, query = "c", recent = recent, limit = 2),
+        )
+        // Default typed limit stays LightOS-friendly (2).
+        assertEquals(
+            listOf("Cafe", "Coffee"),
+            TagSuggest.filterSuggestions(tags, query = "c", recent = recent),
         )
     }
 }

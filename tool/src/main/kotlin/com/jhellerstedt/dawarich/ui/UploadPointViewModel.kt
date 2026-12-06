@@ -108,7 +108,13 @@ class UploadPointViewModel(
     private fun refreshSuggestions() {
         val query = _uiState.value.tagQuery
         _uiState.update {
-            it.copy(tagSuggestions = TagSuggest.filterNames(knownTags, query).take(8))
+            it.copy(
+                tagSuggestions = TagSuggest.filterSuggestions(
+                    tags = knownTags,
+                    query = query,
+                    limit = 2,
+                ),
+            )
         }
     }
 
