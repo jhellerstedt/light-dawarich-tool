@@ -22,8 +22,11 @@ data class SettingsUiState(
     val autoUploadEnabled: Boolean = true,
     /** Two preferred nearby tag name slots (blank = unset). */
     val preferredNearbyTags: List<String> = listOf("", ""),
+    /** Live draft while editing a preferred slot with the embedded keyboard. */
+    val preferredDraftQuery: String = "",
     val preferredTagSuggestions: List<String> = emptyList(),
     val editingPreferredSlot: Int? = null,
+    val isPreferredKeyboardVisible: Boolean = false,
     val statusMessage: String? = null,
     val errorMessage: String? = null,
 )
@@ -52,8 +55,10 @@ class SettingsViewModel(
                 autoUploadEnabled = connection?.autoUploadEnabled
                     ?: settings.isAutoUploadEnabled(),
                 preferredNearbyTags = preferred,
+                preferredDraftQuery = "",
                 preferredTagSuggestions = emptyList(),
                 editingPreferredSlot = null,
+                isPreferredKeyboardVisible = false,
             )
         }
     }
@@ -149,8 +154,85 @@ class SettingsViewModel(
         }
     }
 
+    fun activatePreferredInput(slot: Int) {
+        require(slot in 0 until NearbyDefaults.SLOT_COUNT)
+        val current = _uiState.value.preferredNearbyTags.getOrElse(slot) { "" }
+        val input = TagFilterInputState(query = current, isKeyboardVisible = false).activateInput()
+        _uiState.update {
+            it.copy(
+                editingPreferredSlot = slot,
+                preferredDraftQuery = input.query,
+                isPreferredKeyboardVisible = input.isKeyboardVisible,
+                preferredTagSuggestions = TagSuggest.filterSuggestions(
+                    tags = knownTags,
+                    query = input.query,
+                    limit = 2,
+                ),
+                statusMessage = null,
+                errorMessage = null,
+            )
+        }
+    }
+
+    fun hidePreferredKeyboard() {
+        val state = _uiState.value
+        val slot = state.editingPreferredSlot
+        val draft = state.preferredDraftQuery
+        // Hide immediately so the reserved strip/keyboard leave the layout without waiting on I/O.
+        _uiState.update { it.copy(isPreferredKeyboardVisible = false) }
+        if (slot != null) {
+            // Commit the draft on dismiss (same as Return).
+            persistPreferredNearbyTag(slot, draft, hideKeyboard = true)
+        } else {
+            _uiState.update {
+                it.copy(
+                    editingPreferredSlot = null,
+                    preferredDraftQuery = "",
+                    preferredTagSuggestions = emptyList(),
+                )
+            }
+        }
+    }
+
+    fun setPreferredDraftQuery(query: String) {
+        val slot = _uiState.value.editingPreferredSlot ?: return
+        val input = TagFilterInputState(
+            query = _uiState.value.preferredDraftQuery,
+            isKeyboardVisible = _uiState.value.isPreferredKeyboardVisible,
+        ).updateQuery(query)
+        _uiState.update {
+            it.copy(
+                editingPreferredSlot = slot,
+                preferredDraftQuery = input.query,
+                isPreferredKeyboardVisible = input.isKeyboardVisible,
+                preferredTagSuggestions = TagSuggest.filterSuggestions(
+                    tags = knownTags,
+                    query = input.query,
+                    limit = 2,
+                ),
+            )
+        }
+    }
+
     fun savePreferredNearbyTag(slot: Int, raw: String) {
         require(slot in 0 until NearbyDefaults.SLOT_COUNT)
+        persistPreferredNearbyTag(slot, raw)
+    }
+
+    fun selectPreferredNearbySuggestion(slot: Int, name: String) {
+        require(slot in 0 until NearbyDefaults.SLOT_COUNT)
+        val input = TagFilterInputState(
+            query = _uiState.value.preferredDraftQuery,
+            isKeyboardVisible = true,
+        ).selectSuggestion(name)
+        persistPreferredNearbyTag(slot, input.query, hideKeyboard = !input.isKeyboardVisible)
+    }
+
+    private fun persistPreferredNearbyTag(
+        slot: Int,
+        raw: String,
+        hideKeyboard: Boolean = true,
+    ) {
         viewModelScope.launch {
             val trimmed = raw.trim()
             val canonical = TagSuggest.uniqueSorted(knownTags)
@@ -159,31 +241,26 @@ class SettingsViewModel(
             val toSave = canonical ?: trimmed
             settings.savePreferredNearbyTag(slot, toSave)
             val preferred = settings.loadPreferredNearbyTags()
-            val suggestions = if (toSave.isEmpty() || canonical != null) {
-                emptyList()
-            } else {
-                TagSuggest.filterSuggestions(knownTags, query = toSave, limit = 2)
-            }
             val label = when {
                 toSave.isEmpty() -> "Cleared nearby tag ${slot + 1}"
-                canonical != null -> "Saved nearby tag ${slot + 1}"
-                suggestions.isNotEmpty() -> "Pick a known tag for slot ${slot + 1}"
                 else -> "Saved nearby tag ${slot + 1}"
             }
             _uiState.update {
                 it.copy(
                     preferredNearbyTags = preferred,
-                    preferredTagSuggestions = suggestions,
-                    editingPreferredSlot = if (suggestions.isEmpty()) null else slot,
+                    preferredDraftQuery = if (hideKeyboard) "" else toSave,
+                    preferredTagSuggestions = if (hideKeyboard) {
+                        emptyList()
+                    } else {
+                        TagSuggest.filterSuggestions(knownTags, query = toSave, limit = 2)
+                    },
+                    editingPreferredSlot = if (hideKeyboard) null else slot,
+                    isPreferredKeyboardVisible = !hideKeyboard && it.isPreferredKeyboardVisible,
                     statusMessage = label,
                     errorMessage = null,
                 )
             }
         }
-    }
-
-    fun selectPreferredNearbySuggestion(slot: Int, name: String) {
-        savePreferredNearbyTag(slot, name)
     }
 
     fun clearAll() {

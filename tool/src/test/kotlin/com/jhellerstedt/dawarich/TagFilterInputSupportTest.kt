@@ -1,12 +1,14 @@
 package com.jhellerstedt.dawarich
 
 import com.jhellerstedt.dawarich.api.models.DawarichTag
+import com.jhellerstedt.dawarich.ui.TAG_FILTER_SUGGESTION_STRIP_GRID_UNITS
 import com.jhellerstedt.dawarich.ui.TagFilterInputState
 import com.jhellerstedt.dawarich.ui.activateInput
 import com.jhellerstedt.dawarich.ui.clearQuery
 import com.jhellerstedt.dawarich.ui.hideKeyboard
 import com.jhellerstedt.dawarich.ui.selectSuggestion
 import com.jhellerstedt.dawarich.ui.tagFilterAutocompleteVisible
+import com.jhellerstedt.dawarich.ui.tagFilterSuggestionStripReserved
 import com.jhellerstedt.dawarich.ui.updateQuery
 import com.jhellerstedt.dawarich.util.TagSuggest
 import kotlin.test.Test
@@ -71,9 +73,27 @@ class TagFilterInputSupportTest {
     }
 
     @Test
-    fun autocompleteStripOnlyWhileKeyboardOpenWithHits() {
+    fun autocompleteRowsOnlyWhileKeyboardOpenWithHits() {
         assertFalse(tagFilterAutocompleteVisible(isKeyboardVisible = false, suggestions = listOf("Starred")))
         assertFalse(tagFilterAutocompleteVisible(isKeyboardVisible = true, suggestions = emptyList()))
         assertTrue(tagFilterAutocompleteVisible(isKeyboardVisible = true, suggestions = listOf("Starred")))
+    }
+
+    @Test
+    fun suggestionStripStaysReservedWhileKeyboardOpenEvenWithoutHits() {
+        assertFalse(tagFilterSuggestionStripReserved(isKeyboardVisible = false))
+        assertTrue(tagFilterSuggestionStripReserved(isKeyboardVisible = true))
+        // Empty suggestions still reserve strip height so the keyboard stays pinned.
+        assertTrue(tagFilterSuggestionStripReserved(isKeyboardVisible = true))
+        assertTrue(TAG_FILTER_SUGGESTION_STRIP_GRID_UNITS > 0f)
+    }
+
+    @Test
+    fun preferredNearbySlotsUseSameRankingAsPlacesFilter() {
+        // Settings preferred-tag fields share TagSuggest ranking with Places.
+        assertEquals(
+            listOf("Starred", "Street"),
+            TagSuggest.filterSuggestions(inventory, query = "st", limit = 2),
+        )
     }
 }

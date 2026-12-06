@@ -1,9 +1,9 @@
 package com.jhellerstedt.dawarich.ui
 
 /**
- * Places filter-tag entry state helpers, mirrored from light-zulip-tool's
- * ChooseParticipants / Compose mention autocomplete: live query with an
- * embedded keyboard, suggestions rendered under the entry above the keyboard.
+ * Tag entry state helpers, mirrored from light-zulip-tool's ChooseParticipants /
+ * Compose mention autocomplete: live query with an embedded keyboard, and a
+ * fixed-height suggestion strip above the keyboard so empty hits do not shift it.
  */
 data class TagFilterInputState(
     val query: String = "",
@@ -25,8 +25,18 @@ fun TagFilterInputState.selectSuggestion(name: String): TagFilterInputState =
 fun TagFilterInputState.clearQuery(): TagFilterInputState =
     copy(query = "", isKeyboardVisible = false)
 
-/** Live autocomplete strip shown under the entry while the keyboard is open. */
+/** Whether ranked suggestion rows should render inside the reserved strip. */
 fun tagFilterAutocompleteVisible(
     isKeyboardVisible: Boolean,
     suggestions: List<String>,
 ): Boolean = isKeyboardVisible && suggestions.isNotEmpty()
+
+/**
+ * When the keyboard is open, always reserve the suggestion strip height so an
+ * empty match list does not move the LP3 keyboard up the screen.
+ */
+fun tagFilterSuggestionStripReserved(isKeyboardVisible: Boolean): Boolean =
+    isKeyboardVisible
+
+/** LightOS grid units for the reserved strip (label + ≤2 suggestion rows). */
+const val TAG_FILTER_SUGGESTION_STRIP_GRID_UNITS = 5.5f
