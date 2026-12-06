@@ -27,6 +27,8 @@ data class PlacesUiState(
     val recentFilterTags: List<String> = emptyList(),
     val preferredNearbyTags: List<String> = listOf("", ""),
     val tagSuggestions: List<String> = emptyList(),
+    /** Embedded keyboard for live tag autocomplete (Zulip DM picker pattern). */
+    val isFilterKeyboardVisible: Boolean = false,
     val busy: Boolean = false,
     val statusMessage: String? = null,
     val errorMessage: String? = null,
@@ -65,8 +67,38 @@ class PlacesViewModel(
         recompute()
     }
 
+    fun activateFilterInput() {
+        _uiState.update { state ->
+            val next = TagFilterInputState(
+                query = state.filterTagQuery,
+                isKeyboardVisible = state.isFilterKeyboardVisible,
+            ).activateInput()
+            state.copy(isFilterKeyboardVisible = next.isKeyboardVisible)
+        }
+        refreshSuggestions()
+    }
+
+    fun hideFilterKeyboard() {
+        _uiState.update { state ->
+            val next = TagFilterInputState(
+                query = state.filterTagQuery,
+                isKeyboardVisible = state.isFilterKeyboardVisible,
+            ).hideKeyboard()
+            state.copy(isFilterKeyboardVisible = next.isKeyboardVisible)
+        }
+    }
+
     fun setFilterTagQuery(query: String) {
-        _uiState.update { it.copy(filterTagQuery = query) }
+        _uiState.update { state ->
+            val next = TagFilterInputState(
+                query = state.filterTagQuery,
+                isKeyboardVisible = state.isFilterKeyboardVisible,
+            ).updateQuery(query)
+            state.copy(
+                filterTagQuery = next.query,
+                isFilterKeyboardVisible = next.isKeyboardVisible,
+            )
+        }
         refreshSuggestions()
         recompute()
         val trimmed = query.trim()
@@ -76,14 +108,32 @@ class PlacesViewModel(
     }
 
     fun selectFilterTag(name: String) {
-        _uiState.update { it.copy(filterTagQuery = name) }
+        _uiState.update { state ->
+            val next = TagFilterInputState(
+                query = state.filterTagQuery,
+                isKeyboardVisible = state.isFilterKeyboardVisible,
+            ).selectSuggestion(name)
+            state.copy(
+                filterTagQuery = next.query,
+                isFilterKeyboardVisible = next.isKeyboardVisible,
+            )
+        }
         refreshSuggestions()
         recompute()
         viewModelScope.launch { rememberFilterTag(name) }
     }
 
     fun clearFilterTag() {
-        _uiState.update { it.copy(filterTagQuery = "") }
+        _uiState.update { state ->
+            val next = TagFilterInputState(
+                query = state.filterTagQuery,
+                isKeyboardVisible = state.isFilterKeyboardVisible,
+            ).clearQuery()
+            state.copy(
+                filterTagQuery = next.query,
+                isFilterKeyboardVisible = next.isKeyboardVisible,
+            )
+        }
         refreshSuggestions()
         recompute()
     }
