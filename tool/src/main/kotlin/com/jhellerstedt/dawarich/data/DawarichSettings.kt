@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import com.jhellerstedt.dawarich.api.DawarichClient
 import com.jhellerstedt.dawarich.api.models.DawarichPlace
 import com.jhellerstedt.dawarich.api.models.DawarichTag
+import com.jhellerstedt.dawarich.util.NearbyDefaults
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -167,6 +168,41 @@ class DawarichSettings(
         }
     }
 
+    /**
+     * Two preferred nearby tag names (examples: Starred, Potential).
+     * Always returns two slots; blank means unset for that slot.
+     */
+    suspend fun loadPreferredNearbyTags(): List<String> {
+        val prefs = dataStore.data.first()
+        return listOf(
+            prefs[PREFERRED_NEARBY_TAG_1].orEmpty().trim(),
+            prefs[PREFERRED_NEARBY_TAG_2].orEmpty().trim(),
+        )
+    }
+
+    suspend fun savePreferredNearbyTags(names: List<String>) {
+        val slots = NearbyDefaults.normalizePreferredTags(names)
+        dataStore.edit { prefs ->
+            if (slots[0].isEmpty()) {
+                prefs.remove(PREFERRED_NEARBY_TAG_1)
+            } else {
+                prefs[PREFERRED_NEARBY_TAG_1] = slots[0]
+            }
+            if (slots[1].isEmpty()) {
+                prefs.remove(PREFERRED_NEARBY_TAG_2)
+            } else {
+                prefs[PREFERRED_NEARBY_TAG_2] = slots[1]
+            }
+        }
+    }
+
+    suspend fun savePreferredNearbyTag(slot: Int, name: String) {
+        require(slot in 0 until NearbyDefaults.SLOT_COUNT)
+        val current = loadPreferredNearbyTags().toMutableList()
+        current[slot] = name.trim()
+        savePreferredNearbyTags(current)
+    }
+
     fun openClient(connection: DawarichConnection): DawarichClient =
         DawarichClient(connection.baseUrl, connection.apiKey)
 
@@ -178,5 +214,7 @@ class DawarichSettings(
         private val PLACES_CACHE = stringPreferencesKey("dawarich_places_cache")
         private val TAGS_CACHE = stringPreferencesKey("dawarich_tags_cache")
         private val RECENT_FILTER_TAGS = stringPreferencesKey("dawarich_recent_filter_tags")
+        private val PREFERRED_NEARBY_TAG_1 = stringPreferencesKey("dawarich_preferred_nearby_tag_1")
+        private val PREFERRED_NEARBY_TAG_2 = stringPreferencesKey("dawarich_preferred_nearby_tag_2")
     }
 }

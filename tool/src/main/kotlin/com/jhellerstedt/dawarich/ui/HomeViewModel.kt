@@ -9,9 +9,9 @@ import com.jhellerstedt.dawarich.location.Fix
 import com.jhellerstedt.dawarich.location.LocationHelper
 import com.jhellerstedt.dawarich.util.AddressFormat
 import com.jhellerstedt.dawarich.util.ContinuousTracking
-import com.jhellerstedt.dawarich.util.Geo
 import com.jhellerstedt.dawarich.util.LocationDisplay
 import com.jhellerstedt.dawarich.util.LocationPhase
+import com.jhellerstedt.dawarich.util.NearbyDefaults
 import com.jhellerstedt.dawarich.util.OpenLocationUx
 import com.jhellerstedt.dawarich.util.PlaceDistance
 import com.thelightphone.sdk.LightViewModel
@@ -48,6 +48,7 @@ internal interface HomeGateway {
     suspend fun getConnection(): DawarichConnection?
     suspend fun isAutoUploadEnabled(): Boolean
     suspend fun loadCachedPlaces(): List<DawarichPlace>
+    suspend fun loadPreferredNearbyTags(): List<String>
     suspend fun awaitAcceptableCurrentFix(): Fix?
     suspend fun reverseGeocode(connection: DawarichConnection, fix: Fix): String?
     suspend fun uploadFix(connection: DawarichConnection, fix: Fix)
@@ -63,6 +64,9 @@ private class DefaultHomeGateway(
     override suspend fun isAutoUploadEnabled(): Boolean = settings.isAutoUploadEnabled()
 
     override suspend fun loadCachedPlaces(): List<DawarichPlace> = settings.loadCachedPlaces()
+
+    override suspend fun loadPreferredNearbyTags(): List<String> =
+        settings.loadPreferredNearbyTags()
 
     override suspend fun awaitAcceptableCurrentFix(): Fix? =
         LocationHelper.awaitAcceptableCurrentFix()
@@ -110,6 +114,7 @@ class HomeViewModel internal constructor(
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
     private var cachedPlaces: List<DawarichPlace> = emptyList()
+    private var preferredNearbyTags: List<String> = listOf("", "")
     private var geocodeJob: Job? = null
     private var uploadedOnOpen = false
     private var forceUploadForCurrentResolve = false
@@ -204,10 +209,11 @@ class HomeViewModel internal constructor(
         maybeUploadOnOpen()
     }
 
-    /** Reload cached places and refresh the two-nearest home preview. */
+    /** Reload cached places / preferred tags and refresh the home nearby preview. */
     fun reloadNearestPreview() {
         viewModelScope.launch {
             cachedPlaces = gateway.loadCachedPlaces()
+            preferredNearbyTags = gateway.loadPreferredNearbyTags()
             recomputeNearest()
         }
     }
@@ -217,7 +223,12 @@ class HomeViewModel internal constructor(
         val nearest = if (origin == null) {
             emptyList()
         } else {
-            Geo.nearestPlaces(origin, cachedPlaces, limit = HOME_NEAREST_LIMIT)
+            NearbyDefaults.select(
+                origin = origin,
+                places = cachedPlaces,
+                preferredTagNames = preferredNearbyTags,
+                fallbackLimit = HOME_NEAREST_LIMIT,
+            )
         }
         _uiState.update { it.copy(nearestPlaces = nearest) }
     }
@@ -301,6 +312,7 @@ class HomeViewModel internal constructor(
                 )
             }
             cachedPlaces = gateway.loadCachedPlaces()
+            preferredNearbyTags = gateway.loadPreferredNearbyTags()
             recomputeNearest()
             requestReverseGeocode(validFix)
             maybeUploadOnOpen()

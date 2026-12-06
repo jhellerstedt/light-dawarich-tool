@@ -44,13 +44,14 @@ object TagSuggest {
      *
      * - Blank [query]: only the most recent known tags (capped at [recentLimit],
      *   default 2) — never the full tag catalog.
-     * - Non-blank [query]: autocomplete matches via [filterNames], capped at [limit].
+     * - Non-blank [query]: ranked autocomplete via [filterNames] (prefix hits
+     *   before contains), capped at [limit] (default 2 for LightOS density).
      */
     fun filterSuggestions(
         tags: Iterable<DawarichTag>,
         query: String,
         recent: List<String> = emptyList(),
-        limit: Int = 8,
+        limit: Int = 2,
         recentLimit: Int = 2,
     ): List<String> {
         val unique = uniqueSorted(tags)

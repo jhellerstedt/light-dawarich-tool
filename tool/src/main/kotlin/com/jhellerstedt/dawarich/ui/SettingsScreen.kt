@@ -123,6 +123,75 @@ class SettingsScreen(sealedActivity: SealedLightActivity) :
                             }
                         }
 
+                        LightText(
+                            text = "Preferred nearby tags",
+                            variant = LightTextVariant.Superfine,
+                            modifier = Modifier.padding(top = 0.75f.gridUnitsAsDp()),
+                        )
+                        LightText(
+                            text = "Home / Places nearest uses these when set. Leave blank for overall nearest.",
+                            variant = LightTextVariant.Superfine,
+                            modifier = Modifier.padding(bottom = 0.25f.gridUnitsAsDp()),
+                        )
+                        SettingRow(
+                            label = "Nearby tag 1",
+                            value = state.preferredNearbyTags.getOrElse(0) { "" }
+                                .ifBlank { "Not set — e.g. Starred" },
+                        ) {
+                            editText(
+                                title = "Nearby tag 1",
+                                text = state.preferredNearbyTags.getOrElse(0) { "" },
+                                singleLine = true,
+                            ) { result ->
+                                if (result is LightTextEditResult.Submitted) {
+                                    viewModel.savePreferredNearbyTag(0, result.text)
+                                }
+                            }
+                        }
+                        if (state.editingPreferredSlot == 0) {
+                            state.preferredTagSuggestions.forEach { suggestion ->
+                                LightText(
+                                    text = suggestion,
+                                    variant = LightTextVariant.Copy,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 0.25f.gridUnitsAsDp())
+                                        .lightClickable(onClick = {
+                                            viewModel.selectPreferredNearbySuggestion(0, suggestion)
+                                        }),
+                                )
+                            }
+                        }
+                        SettingRow(
+                            label = "Nearby tag 2",
+                            value = state.preferredNearbyTags.getOrElse(1) { "" }
+                                .ifBlank { "Not set — e.g. Potential" },
+                        ) {
+                            editText(
+                                title = "Nearby tag 2",
+                                text = state.preferredNearbyTags.getOrElse(1) { "" },
+                                singleLine = true,
+                            ) { result ->
+                                if (result is LightTextEditResult.Submitted) {
+                                    viewModel.savePreferredNearbyTag(1, result.text)
+                                }
+                            }
+                        }
+                        if (state.editingPreferredSlot == 1) {
+                            state.preferredTagSuggestions.forEach { suggestion ->
+                                LightText(
+                                    text = suggestion,
+                                    variant = LightTextVariant.Copy,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 0.25f.gridUnitsAsDp())
+                                        .lightClickable(onClick = {
+                                            viewModel.selectPreferredNearbySuggestion(1, suggestion)
+                                        }),
+                                )
+                            }
+                        }
+
                         SettingRow(
                             label = ContinuousTracking.SETTINGS_LABEL,
                             value = ContinuousTracking.settingsValue(state.autoUploadEnabled),
@@ -179,3 +248,4 @@ private fun SettingRow(label: String, value: String, onClick: () -> Unit) {
         LightText(text = value, variant = LightTextVariant.Copy)
     }
 }
+

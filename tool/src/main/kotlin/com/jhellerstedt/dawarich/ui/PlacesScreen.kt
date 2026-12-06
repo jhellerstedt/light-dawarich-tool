@@ -130,8 +130,31 @@ class PlacesScreen(sealedActivity: SealedLightActivity) :
                             )
                         }
 
-                        // Blank query → Recent only (≤2). Typed query → Autocomplete matches.
-                        // The two sections never appear together.
+                        // Blank query → Preferred (settings) + Recent (≤2).
+                        // Typed query → ranked Autocomplete (≤2). Sections stay LightOS-sparse.
+                        val preferredChips = state.preferredNearbyTags
+                            .map { it.trim() }
+                            .filter { it.isNotEmpty() }
+                            .distinctBy { it.lowercase() }
+                        if (state.filterTagQuery.isBlank() && preferredChips.isNotEmpty()) {
+                            LightText(
+                                text = "Preferred",
+                                variant = LightTextVariant.Superfine,
+                                modifier = Modifier.padding(top = 0.5f.gridUnitsAsDp()),
+                            )
+                            preferredChips.forEach { suggestion ->
+                                LightText(
+                                    text = suggestion,
+                                    variant = LightTextVariant.Copy,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 0.35f.gridUnitsAsDp())
+                                        .lightClickable(onClick = {
+                                            viewModel.selectFilterTag(suggestion)
+                                        }),
+                                )
+                            }
+                        }
                         if (state.filterTagQuery.isBlank() && state.tagSuggestions.isNotEmpty()) {
                             LightText(
                                 text = "Recent",
