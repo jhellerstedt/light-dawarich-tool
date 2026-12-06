@@ -97,15 +97,6 @@ class PlacesScreen(sealedActivity: SealedLightActivity) :
                         )
 
                         LightText(
-                            text = "Sync places",
-                            variant = LightTextVariant.Copy,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 0.5f.gridUnitsAsDp())
-                                .lightClickable(onClick = { viewModel.syncPlaces() }),
-                        )
-
-                        LightText(
                             text = "Filter tag",
                             variant = LightTextVariant.Superfine,
                             modifier = Modifier.padding(top = 0.5f.gridUnitsAsDp()),
