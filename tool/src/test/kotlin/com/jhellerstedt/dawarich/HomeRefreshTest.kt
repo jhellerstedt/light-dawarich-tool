@@ -482,7 +482,19 @@ class HomeRefreshTest {
         advanceUntilIdle()
 
         assertEquals(
-            listOf("Near Starred", "Near Potential"),
+            listOf("Starred", "Potential"),
+            vm.uiState.value.nearestSections.map { it.title },
+        )
+        assertEquals(
+            listOf("Near Starred", "Far Starred"),
+            vm.uiState.value.nearestSections[0].places.map { it.place.name },
+        )
+        assertEquals(
+            listOf("Near Potential"),
+            vm.uiState.value.nearestSections[1].places.map { it.place.name },
+        )
+        assertEquals(
+            listOf("Near Starred", "Far Starred", "Near Potential"),
             vm.uiState.value.nearestPlaces.map { it.place.name },
         )
     }

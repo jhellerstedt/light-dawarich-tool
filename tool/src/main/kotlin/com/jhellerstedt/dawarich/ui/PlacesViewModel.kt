@@ -108,11 +108,12 @@ class PlacesViewModel(
     }
 
     fun selectFilterTag(name: String) {
+        val committed = TagSuggest.replaceActiveTagFragment(_uiState.value.filterTagQuery, name)
         _uiState.update { state ->
             val next = TagFilterInputState(
-                query = state.filterTagQuery,
+                query = committed,
                 isKeyboardVisible = state.isFilterKeyboardVisible,
-            ).selectSuggestion(name)
+            ).selectSuggestion(committed)
             state.copy(
                 filterTagQuery = next.query,
                 isFilterKeyboardVisible = next.isKeyboardVisible,
@@ -263,8 +264,9 @@ class PlacesViewModel(
                 tagSuggestions = TagSuggest.filterSuggestions(
                     tags = knownTags,
                     query = state.filterTagQuery,
-                    recent = state.recentFilterTags,
+                    recent = emptyList(),
                     limit = 2,
+                    commaSeparated = true,
                 ),
             )
         }
@@ -275,14 +277,13 @@ class PlacesViewModel(
         val fix = state.fix
         val origin = fix?.toLatLng()
         val query = state.filterTagQuery.trim()
-        val tagId = TagSuggest.resolveId(knownTags, query)
-        val tagIds = if (query.isEmpty()) {
-            emptySet()
-        } else if (tagId != null) {
-            setOf(tagId)
-        } else {
+        val names = TagSuggest.parseTagNames(query)
+        val resolved = TagSuggest.resolveIds(knownTags, names)
+        val tagIds = when {
+            query.isEmpty() -> emptySet()
+            resolved.isNotEmpty() -> resolved.toSet()
             // Typed text that matches no known tag → empty result.
-            setOf(-1)
+            else -> setOf(-1)
         }
         val ranked = if (origin == null) {
             val filtered = if (tagIds.isEmpty()) {

@@ -51,27 +51,27 @@ class SettingsScreen(sealedActivity: SealedLightActivity) :
     override fun Content() {
         val themeColors by LightThemeController.colors.collectAsState()
         val state by viewModel.uiState.collectAsState()
-        val draftState = rememberTextFieldState(state.preferredDraftQuery)
+        val draftState = rememberTextFieldState(state.tagDraftQuery)
         val keyboardViewModel = rememberTagAutocompleteKeyboard(
             textFieldState = draftState,
-            onSubmit = { viewModel.hidePreferredKeyboard() },
+            onSubmit = { viewModel.hideTagKeyboard() },
         )
-        val reserveSuggestionStrip = tagFilterSuggestionStripReserved(state.isPreferredKeyboardVisible)
-        val editingSlot = state.editingPreferredSlot
+        val reserveSuggestionStrip = tagFilterSuggestionStripReserved(state.isTagKeyboardVisible)
+        val editingField = state.editingField
 
-        LaunchedEffect(state.preferredDraftQuery, state.editingPreferredSlot) {
-            if (draftState.text.toString() != state.preferredDraftQuery) {
+        LaunchedEffect(state.tagDraftQuery, state.editingField) {
+            if (draftState.text.toString() != state.tagDraftQuery) {
                 draftState.edit {
-                    replace(0, length, state.preferredDraftQuery)
-                    selection = TextRange(state.preferredDraftQuery.length)
+                    replace(0, length, state.tagDraftQuery)
+                    selection = TextRange(state.tagDraftQuery.length)
                 }
             }
         }
 
         LaunchedEffect(draftState.text.toString()) {
             val query = draftState.text.toString()
-            if (state.isPreferredKeyboardVisible && query != state.preferredDraftQuery) {
-                viewModel.setPreferredDraftQuery(query)
+            if (state.isTagKeyboardVisible && query != state.tagDraftQuery) {
+                viewModel.setTagDraftQuery(query)
             }
         }
 
@@ -86,8 +86,8 @@ class SettingsScreen(sealedActivity: SealedLightActivity) :
                         leftButton = LightBarButton.LightIcon(
                             icon = LightIcons.BACK,
                             onClick = {
-                                if (state.isPreferredKeyboardVisible) {
-                                    viewModel.hidePreferredKeyboard()
+                                if (state.isTagKeyboardVisible) {
+                                    viewModel.hideTagKeyboard()
                                 } else {
                                     goBack()
                                 }
@@ -97,18 +97,22 @@ class SettingsScreen(sealedActivity: SealedLightActivity) :
                         modifier = Modifier.padding(bottom = 1f.gridUnitsAsDp()),
                     )
 
-                    if (state.isPreferredKeyboardVisible && editingSlot != null) {
+                    if (state.isTagKeyboardVisible && editingField != null) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 1f.gridUnitsAsDp()),
                         ) {
                             LightText(
-                                text = "Nearby tag ${editingSlot + 1}",
+                                text = when (editingField) {
+                                    SettingsTagField.Nearby1 -> "Nearby tag 1"
+                                    SettingsTagField.Nearby2 -> "Nearby tag 2"
+                                    SettingsTagField.Star -> "Star tag"
+                                },
                                 variant = LightTextVariant.Superfine,
                             )
                             LightText(
-                                text = state.preferredDraftQuery,
+                                text = state.tagDraftQuery,
                                 variant = LightTextVariant.Copy,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -129,13 +133,7 @@ class SettingsScreen(sealedActivity: SealedLightActivity) :
                             .fillMaxWidth()
                             .padding(horizontal = 1f.gridUnitsAsDp()),
                     ) {
-                        if (!state.isPreferredKeyboardVisible) {
-                            LightText(
-                                text = "HTTP and HTTPS are both allowed. Plain HTTP needs the cleartext-http capability (already set in lighttool.toml).",
-                                variant = LightTextVariant.Superfine,
-                                modifier = Modifier.padding(bottom = 1f.gridUnitsAsDp()),
-                            )
-
+                        if (!state.isTagKeyboardVisible) {
                             SettingRow(
                                 label = "Server URL",
                                 value = state.baseUrl.ifBlank { "Not set" },
@@ -176,17 +174,10 @@ class SettingsScreen(sealedActivity: SealedLightActivity) :
                             }
 
                             SettingRow(
-                                label = "Star tag id",
-                                value = state.starTagId.ifBlank { "Optional filter tag" },
+                                label = "Star tag",
+                                value = state.starTagLabel.ifBlank { "Optional — used when starring here" },
                             ) {
-                                editText(
-                                    title = "Star tag id",
-                                    text = state.starTagId,
-                                ) { result ->
-                                    if (result is LightTextEditResult.Submitted) {
-                                        viewModel.saveStarTagId(result.text)
-                                    }
-                                }
+                                viewModel.activateTagField(SettingsTagField.Star)
                             }
 
                             LightText(
@@ -195,7 +186,7 @@ class SettingsScreen(sealedActivity: SealedLightActivity) :
                                 modifier = Modifier.padding(top = 0.75f.gridUnitsAsDp()),
                             )
                             LightText(
-                                text = "Home / Places nearest uses these when set. Leave blank for overall nearest. Tap a slot to type with live suggestions.",
+                                text = "Home sections use these when set. Leave blank for overall nearest.",
                                 variant = LightTextVariant.Superfine,
                                 modifier = Modifier.padding(bottom = 0.25f.gridUnitsAsDp()),
                             )
@@ -204,14 +195,14 @@ class SettingsScreen(sealedActivity: SealedLightActivity) :
                                 value = state.preferredNearbyTags.getOrElse(0) { "" }
                                     .ifBlank { "Not set — e.g. Starred" },
                             ) {
-                                viewModel.activatePreferredInput(0)
+                                viewModel.activateTagField(SettingsTagField.Nearby1)
                             }
                             SettingRow(
                                 label = "Nearby tag 2",
                                 value = state.preferredNearbyTags.getOrElse(1) { "" }
                                     .ifBlank { "Not set — e.g. Potential" },
                             ) {
-                                viewModel.activatePreferredInput(1)
+                                viewModel.activateTagField(SettingsTagField.Nearby2)
                             }
 
                             SettingRow(
@@ -254,24 +245,22 @@ class SettingsScreen(sealedActivity: SealedLightActivity) :
                         }
                     }
 
-                    if (reserveSuggestionStrip && editingSlot != null) {
+                    if (reserveSuggestionStrip && editingField != null) {
                         TagSuggestionStrip(
-                            query = state.preferredDraftQuery,
-                            suggestions = state.preferredTagSuggestions,
-                            onSuggestionSelected = {
-                                viewModel.selectPreferredNearbySuggestion(editingSlot, it)
-                            },
+                            query = state.tagDraftQuery,
+                            suggestions = state.tagSuggestions,
+                            onSuggestionSelected = { viewModel.selectTagSuggestion(it) },
                             blankSectionLabel = "Suggestions",
                         )
                         TagAutocompleteEmbeddedKeyboard(viewModel = keyboardViewModel)
                     }
 
-                    if (state.isPreferredKeyboardVisible) {
+                    if (state.isTagKeyboardVisible) {
                         LightBottomBar(
                             items = listOf(
                                 LightBarButton.Text(
                                     text = "HIDE",
-                                    onClick = { viewModel.hidePreferredKeyboard() },
+                                    onClick = { viewModel.hideTagKeyboard() },
                                 ),
                             ),
                         )

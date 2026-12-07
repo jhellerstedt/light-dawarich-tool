@@ -62,10 +62,6 @@ class PlacesScreen(sealedActivity: SealedLightActivity) :
             textFieldState = queryState,
             onSubmit = { viewModel.hideFilterKeyboard() },
         )
-        val preferredChips = state.preferredNearbyTags
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .distinctBy { it.lowercase() }
         val reserveSuggestionStrip = tagFilterSuggestionStripReserved(state.isFilterKeyboardVisible)
 
         LaunchedEffect(Unit) {
@@ -118,25 +114,12 @@ class PlacesScreen(sealedActivity: SealedLightActivity) :
                         modifier = Modifier.padding(bottom = 1f.gridUnitsAsDp()),
                     )
 
-                    // Entry stays above the list; live suggestions sit in a fixed
-                    // strip directly above the keyboard so empty hits cannot shift it.
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .lightClickable { viewModel.activateFilterInput() }
                             .padding(horizontal = 1f.gridUnitsAsDp()),
                     ) {
-                        val filterLabel = state.filterTagQuery.trim().ifBlank { "all" }
-                        LightText(
-                            text = buildString {
-                                append(if (state.usingCache) "Cached" else "Live")
-                                append(" · ")
-                                append(filterLabel)
-                                append(" · open Directions manually with the address")
-                            },
-                            variant = LightTextVariant.Superfine,
-                            modifier = Modifier.padding(bottom = 0.5f.gridUnitsAsDp()),
-                        )
                         LightText(
                             text = "Filter tag",
                             variant = LightTextVariant.Superfine,
@@ -176,66 +159,6 @@ class PlacesScreen(sealedActivity: SealedLightActivity) :
                             .fillMaxWidth()
                             .padding(horizontal = 1f.gridUnitsAsDp()),
                     ) {
-                        // Preferred / Recent chips when keyboard is closed (quick tap, no typing).
-                        if (!state.isFilterKeyboardVisible) {
-                            if (state.filterTagQuery.isBlank() && preferredChips.isNotEmpty()) {
-                                LightText(
-                                    text = "Preferred",
-                                    variant = LightTextVariant.Superfine,
-                                    modifier = Modifier.padding(top = 0.5f.gridUnitsAsDp()),
-                                )
-                                preferredChips.forEach { suggestion ->
-                                    LightText(
-                                        text = suggestion,
-                                        variant = LightTextVariant.Copy,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 0.35f.gridUnitsAsDp())
-                                            .lightClickable(onClick = {
-                                                viewModel.selectFilterTag(suggestion)
-                                            }),
-                                    )
-                                }
-                            }
-                            if (state.filterTagQuery.isBlank() && state.tagSuggestions.isNotEmpty()) {
-                                LightText(
-                                    text = "Recent",
-                                    variant = LightTextVariant.Superfine,
-                                    modifier = Modifier.padding(top = 0.5f.gridUnitsAsDp()),
-                                )
-                                state.tagSuggestions.forEach { suggestion ->
-                                    LightText(
-                                        text = suggestion,
-                                        variant = LightTextVariant.Copy,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 0.35f.gridUnitsAsDp())
-                                            .lightClickable(onClick = {
-                                                viewModel.selectFilterTag(suggestion)
-                                            }),
-                                    )
-                                }
-                            }
-                        }
-
-                        LightText(
-                            text = "Star / save here",
-                            variant = LightTextVariant.Copy,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 0.5f.gridUnitsAsDp())
-                                .lightClickable(onClick = {
-                                    editText(
-                                        title = "Place name",
-                                        text = "Starred place",
-                                    ) { result ->
-                                        if (result is LightTextEditResult.Submitted) {
-                                            viewModel.starHere(result.text)
-                                        }
-                                    }
-                                }),
-                        )
-
                         if (state.busy) {
                             LightText(
                                 text = "Working…",
@@ -260,7 +183,7 @@ class PlacesScreen(sealedActivity: SealedLightActivity) :
 
                         if (state.places.isEmpty()) {
                             LightText(
-                                text = "No places yet. Sync from Dawarich or star here.",
+                                text = "No places yet. Sync from Dawarich or tap + to star here.",
                                 variant = LightTextVariant.Copy,
                                 modifier = Modifier.padding(top = 1f.gridUnitsAsDp()),
                             )
@@ -292,31 +215,48 @@ class PlacesScreen(sealedActivity: SealedLightActivity) :
                         }
                     }
 
-                    // Reserved strip + keyboard stay at the bottom of the column.
                     if (reserveSuggestionStrip) {
                         TagSuggestionStrip(
                             query = state.filterTagQuery,
                             suggestions = state.tagSuggestions,
                             onSuggestionSelected = { viewModel.selectFilterTag(it) },
+                            blankSectionLabel = "Suggestions",
                         )
                         TagAutocompleteEmbeddedKeyboard(viewModel = keyboardViewModel)
                     }
 
+                    // Sync left; + star/save FAB bottom-right (same corner language as Home ↑).
                     LightBottomBar(
-                        items = listOf(
-                            if (state.isFilterKeyboardVisible) {
+                        items = if (state.isFilterKeyboardVisible) {
+                            listOf(
                                 LightBarButton.Text(
                                     text = "HIDE",
                                     onClick = { viewModel.hideFilterKeyboard() },
-                                )
-                            } else {
+                                ),
+                            )
+                        } else {
+                            listOf(
                                 LightBarButton.LightIcon(
                                     icon = LightIcons.REFRESH,
                                     onClick = { viewModel.syncPlaces() },
                                     contentDescription = "Sync places",
-                                )
-                            },
-                        ),
+                                ),
+                                LightBarButton.LightIcon(
+                                    icon = LightIcons.ADD,
+                                    onClick = {
+                                        editText(
+                                            title = "Place name",
+                                            text = "Starred place",
+                                        ) { result ->
+                                            if (result is LightTextEditResult.Submitted) {
+                                                viewModel.starHere(result.text)
+                                            }
+                                        }
+                                    },
+                                    contentDescription = "Star / save here",
+                                ),
+                            )
+                        },
                     )
                 }
             }

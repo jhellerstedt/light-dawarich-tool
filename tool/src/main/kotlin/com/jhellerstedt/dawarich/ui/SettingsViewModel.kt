@@ -15,18 +15,27 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+/** Which Settings tag field currently owns the embedded keyboard. */
+enum class SettingsTagField {
+    Nearby1,
+    Nearby2,
+    Star,
+}
+
 data class SettingsUiState(
     val baseUrl: String = "",
     val hasApiKey: Boolean = false,
+    /** Display label for star tag (name when known, else numeric id). */
+    val starTagLabel: String = "",
     val starTagId: String = "",
     val autoUploadEnabled: Boolean = true,
     /** Two preferred nearby tag name slots (blank = unset). */
     val preferredNearbyTags: List<String> = listOf("", ""),
-    /** Live draft while editing a preferred slot with the embedded keyboard. */
-    val preferredDraftQuery: String = "",
-    val preferredTagSuggestions: List<String> = emptyList(),
-    val editingPreferredSlot: Int? = null,
-    val isPreferredKeyboardVisible: Boolean = false,
+    /** Live draft while editing a tag field with the embedded keyboard. */
+    val tagDraftQuery: String = "",
+    val tagSuggestions: List<String> = emptyList(),
+    val editingField: SettingsTagField? = null,
+    val isTagKeyboardVisible: Boolean = false,
     val statusMessage: String? = null,
     val errorMessage: String? = null,
 )
@@ -47,18 +56,20 @@ class SettingsViewModel(
         val connection = settings.getConnection()
         val preferred = settings.loadPreferredNearbyTags()
         knownTags = TagSuggest.uniqueSorted(settings.loadCachedTags())
+        val starId = connection?.starTagId
         _uiState.update {
             it.copy(
                 baseUrl = connection?.baseUrl.orEmpty(),
                 hasApiKey = connection != null,
-                starTagId = connection?.starTagId?.toString().orEmpty(),
+                starTagId = starId?.toString().orEmpty(),
+                starTagLabel = starTagDisplay(starId),
                 autoUploadEnabled = connection?.autoUploadEnabled
                     ?: settings.isAutoUploadEnabled(),
                 preferredNearbyTags = preferred,
-                preferredDraftQuery = "",
-                preferredTagSuggestions = emptyList(),
-                editingPreferredSlot = null,
-                isPreferredKeyboardVisible = false,
+                tagDraftQuery = "",
+                tagSuggestions = emptyList(),
+                editingField = null,
+                isTagKeyboardVisible = false,
             )
         }
     }
@@ -118,28 +129,6 @@ class SettingsViewModel(
         }
     }
 
-    fun saveStarTagId(raw: String) {
-        viewModelScope.launch {
-            val trimmed = raw.trim()
-            if (trimmed.isEmpty()) {
-                settings.saveStarTagId(null)
-                _uiState.update {
-                    it.copy(starTagId = "", statusMessage = "Cleared star tag filter", errorMessage = null)
-                }
-                return@launch
-            }
-            val id = trimmed.toIntOrNull()
-            if (id == null) {
-                _uiState.update { it.copy(errorMessage = "Star tag id must be a number", statusMessage = null) }
-                return@launch
-            }
-            settings.saveStarTagId(id)
-            _uiState.update {
-                it.copy(starTagId = id.toString(), statusMessage = "Saved star tag id", errorMessage = null)
-            }
-        }
-    }
-
     fun toggleAutoUpload() {
         viewModelScope.launch {
             val next = !_uiState.value.autoUploadEnabled
@@ -154,16 +143,19 @@ class SettingsViewModel(
         }
     }
 
-    fun activatePreferredInput(slot: Int) {
-        require(slot in 0 until NearbyDefaults.SLOT_COUNT)
-        val current = _uiState.value.preferredNearbyTags.getOrElse(slot) { "" }
+    fun activateTagField(field: SettingsTagField) {
+        val current = when (field) {
+            SettingsTagField.Nearby1 -> _uiState.value.preferredNearbyTags.getOrElse(0) { "" }
+            SettingsTagField.Nearby2 -> _uiState.value.preferredNearbyTags.getOrElse(1) { "" }
+            SettingsTagField.Star -> _uiState.value.starTagLabel
+        }
         val input = TagFilterInputState(query = current, isKeyboardVisible = false).activateInput()
         _uiState.update {
             it.copy(
-                editingPreferredSlot = slot,
-                preferredDraftQuery = input.query,
-                isPreferredKeyboardVisible = input.isKeyboardVisible,
-                preferredTagSuggestions = TagSuggest.filterSuggestions(
+                editingField = field,
+                tagDraftQuery = input.query,
+                isTagKeyboardVisible = input.isKeyboardVisible,
+                tagSuggestions = TagSuggest.filterSuggestions(
                     tags = knownTags,
                     query = input.query,
                     limit = 2,
@@ -174,38 +166,36 @@ class SettingsViewModel(
         }
     }
 
-    fun hidePreferredKeyboard() {
+    fun hideTagKeyboard() {
         val state = _uiState.value
-        val slot = state.editingPreferredSlot
-        val draft = state.preferredDraftQuery
-        // Hide immediately so the reserved strip/keyboard leave the layout without waiting on I/O.
-        _uiState.update { it.copy(isPreferredKeyboardVisible = false) }
-        if (slot != null) {
-            // Commit the draft on dismiss (same as Return).
-            persistPreferredNearbyTag(slot, draft, hideKeyboard = true)
+        val field = state.editingField
+        val draft = state.tagDraftQuery
+        _uiState.update { it.copy(isTagKeyboardVisible = false) }
+        if (field != null) {
+            commitTagField(field, draft)
         } else {
             _uiState.update {
                 it.copy(
-                    editingPreferredSlot = null,
-                    preferredDraftQuery = "",
-                    preferredTagSuggestions = emptyList(),
+                    editingField = null,
+                    tagDraftQuery = "",
+                    tagSuggestions = emptyList(),
                 )
             }
         }
     }
 
-    fun setPreferredDraftQuery(query: String) {
-        val slot = _uiState.value.editingPreferredSlot ?: return
+    fun setTagDraftQuery(query: String) {
+        val field = _uiState.value.editingField ?: return
         val input = TagFilterInputState(
-            query = _uiState.value.preferredDraftQuery,
-            isKeyboardVisible = _uiState.value.isPreferredKeyboardVisible,
+            query = _uiState.value.tagDraftQuery,
+            isKeyboardVisible = _uiState.value.isTagKeyboardVisible,
         ).updateQuery(query)
         _uiState.update {
             it.copy(
-                editingPreferredSlot = slot,
-                preferredDraftQuery = input.query,
-                isPreferredKeyboardVisible = input.isKeyboardVisible,
-                preferredTagSuggestions = TagSuggest.filterSuggestions(
+                editingField = field,
+                tagDraftQuery = input.query,
+                isTagKeyboardVisible = input.isKeyboardVisible,
+                tagSuggestions = TagSuggest.filterSuggestions(
                     tags = knownTags,
                     query = input.query,
                     limit = 2,
@@ -214,53 +204,111 @@ class SettingsViewModel(
         }
     }
 
+    fun selectTagSuggestion(name: String) {
+        val field = _uiState.value.editingField ?: return
+        commitTagField(field, name)
+    }
+
     fun savePreferredNearbyTag(slot: Int, raw: String) {
         require(slot in 0 until NearbyDefaults.SLOT_COUNT)
-        persistPreferredNearbyTag(slot, raw)
+        commitTagField(
+            if (slot == 0) SettingsTagField.Nearby1 else SettingsTagField.Nearby2,
+            raw,
+        )
     }
 
     fun selectPreferredNearbySuggestion(slot: Int, name: String) {
-        require(slot in 0 until NearbyDefaults.SLOT_COUNT)
-        val input = TagFilterInputState(
-            query = _uiState.value.preferredDraftQuery,
-            isKeyboardVisible = true,
-        ).selectSuggestion(name)
-        persistPreferredNearbyTag(slot, input.query, hideKeyboard = !input.isKeyboardVisible)
+        savePreferredNearbyTag(slot, name)
     }
 
-    private fun persistPreferredNearbyTag(
-        slot: Int,
-        raw: String,
-        hideKeyboard: Boolean = true,
-    ) {
+    private fun commitTagField(field: SettingsTagField, raw: String) {
         viewModelScope.launch {
-            val trimmed = raw.trim()
-            val canonical = TagSuggest.uniqueSorted(knownTags)
-                .firstOrNull { it.name.equals(trimmed, ignoreCase = true) }
-                ?.name
-            val toSave = canonical ?: trimmed
-            settings.savePreferredNearbyTag(slot, toSave)
-            val preferred = settings.loadPreferredNearbyTags()
-            val label = when {
-                toSave.isEmpty() -> "Cleared nearby tag ${slot + 1}"
-                else -> "Saved nearby tag ${slot + 1}"
+            when (field) {
+                SettingsTagField.Nearby1 -> persistPreferred(0, raw)
+                SettingsTagField.Nearby2 -> persistPreferred(1, raw)
+                SettingsTagField.Star -> persistStarTag(raw)
             }
+        }
+    }
+
+    private suspend fun persistPreferred(slot: Int, raw: String) {
+        val trimmed = raw.trim()
+        val canonical = TagSuggest.uniqueSorted(knownTags)
+            .firstOrNull { it.name.equals(trimmed, ignoreCase = true) }
+            ?.name
+        val toSave = canonical ?: trimmed
+        settings.savePreferredNearbyTag(slot, toSave)
+        val preferred = settings.loadPreferredNearbyTags()
+        val label = when {
+            toSave.isEmpty() -> "Cleared nearby tag ${slot + 1}"
+            else -> "Saved nearby tag ${slot + 1}"
+        }
+        _uiState.update {
+            it.copy(
+                preferredNearbyTags = preferred,
+                tagDraftQuery = "",
+                tagSuggestions = emptyList(),
+                editingField = null,
+                isTagKeyboardVisible = false,
+                statusMessage = label,
+                errorMessage = null,
+            )
+        }
+    }
+
+    private suspend fun persistStarTag(raw: String) {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) {
+            settings.saveStarTagId(null)
             _uiState.update {
                 it.copy(
-                    preferredNearbyTags = preferred,
-                    preferredDraftQuery = if (hideKeyboard) "" else toSave,
-                    preferredTagSuggestions = if (hideKeyboard) {
-                        emptyList()
-                    } else {
-                        TagSuggest.filterSuggestions(knownTags, query = toSave, limit = 2)
-                    },
-                    editingPreferredSlot = if (hideKeyboard) null else slot,
-                    isPreferredKeyboardVisible = !hideKeyboard && it.isPreferredKeyboardVisible,
-                    statusMessage = label,
+                    starTagId = "",
+                    starTagLabel = "",
+                    tagDraftQuery = "",
+                    tagSuggestions = emptyList(),
+                    editingField = null,
+                    isTagKeyboardVisible = false,
+                    statusMessage = "Cleared star tag",
                     errorMessage = null,
                 )
             }
+            return
         }
+        val byName = TagSuggest.uniqueSorted(knownTags)
+            .firstOrNull { it.name.equals(trimmed, ignoreCase = true) }
+        val id = byName?.id ?: trimmed.toIntOrNull()
+        if (id == null) {
+            _uiState.update {
+                it.copy(
+                    errorMessage = "Pick a known tag (or enter its numeric id)",
+                    statusMessage = null,
+                    isTagKeyboardVisible = false,
+                    editingField = null,
+                    tagDraftQuery = "",
+                    tagSuggestions = emptyList(),
+                )
+            }
+            return
+        }
+        settings.saveStarTagId(id)
+        _uiState.update {
+            it.copy(
+                starTagId = id.toString(),
+                starTagLabel = starTagDisplay(id),
+                tagDraftQuery = "",
+                tagSuggestions = emptyList(),
+                editingField = null,
+                isTagKeyboardVisible = false,
+                statusMessage = "Saved star tag",
+                errorMessage = null,
+            )
+        }
+    }
+
+    private fun starTagDisplay(id: Int?): String {
+        if (id == null) return ""
+        return TagSuggest.uniqueSorted(knownTags).firstOrNull { it.id == id }?.name
+            ?: id.toString()
     }
 
     fun clearAll() {
@@ -277,4 +325,26 @@ class SettingsViewModel(
             }
         }
     }
+
+    // Back-compat aliases used by older call sites / tests.
+    val preferredTagSuggestions: List<String>
+        get() = _uiState.value.tagSuggestions
+    val editingPreferredSlot: Int?
+        get() = when (_uiState.value.editingField) {
+            SettingsTagField.Nearby1 -> 0
+            SettingsTagField.Nearby2 -> 1
+            else -> null
+        }
+    val isPreferredKeyboardVisible: Boolean
+        get() = _uiState.value.isTagKeyboardVisible &&
+            _uiState.value.editingField != SettingsTagField.Star
+    val preferredDraftQuery: String
+        get() = _uiState.value.tagDraftQuery
+
+    fun activatePreferredInput(slot: Int) {
+        activateTagField(if (slot == 0) SettingsTagField.Nearby1 else SettingsTagField.Nearby2)
+    }
+
+    fun hidePreferredKeyboard() = hideTagKeyboard()
+    fun setPreferredDraftQuery(query: String) = setTagDraftQuery(query)
 }
