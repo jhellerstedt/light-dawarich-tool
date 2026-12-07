@@ -24,6 +24,7 @@ data class UploadPointUiState(
     val note: String = "",
     val tagQuery: String = "",
     val tagSuggestions: List<String> = emptyList(),
+    val isTagKeyboardVisible: Boolean = false,
     val locationLabel: String = "Resolving location…",
     val statusMessage: String? = null,
     val errorMessage: String? = null,
@@ -95,13 +96,49 @@ class UploadPointViewModel(
         _uiState.update { it.copy(note = note) }
     }
 
+    fun activateTagInput() {
+        _uiState.update { state ->
+            val next = TagFilterInputState(
+                query = state.tagQuery,
+                isKeyboardVisible = state.isTagKeyboardVisible,
+            ).activateInput()
+            state.copy(isTagKeyboardVisible = next.isKeyboardVisible)
+        }
+        refreshSuggestions()
+    }
+
+    fun hideTagKeyboard() {
+        _uiState.update { state ->
+            val next = TagFilterInputState(
+                query = state.tagQuery,
+                isKeyboardVisible = state.isTagKeyboardVisible,
+            ).hideKeyboard()
+            state.copy(isTagKeyboardVisible = next.isKeyboardVisible)
+        }
+    }
+
     fun setTagQuery(query: String) {
-        _uiState.update { it.copy(tagQuery = query) }
+        _uiState.update { state ->
+            val next = TagFilterInputState(
+                query = state.tagQuery,
+                isKeyboardVisible = state.isTagKeyboardVisible,
+            ).updateQuery(query)
+            state.copy(
+                tagQuery = next.query,
+                isTagKeyboardVisible = next.isKeyboardVisible,
+            )
+        }
         refreshSuggestions()
     }
 
     fun selectTag(name: String) {
-        _uiState.update { it.copy(tagQuery = name) }
+        val committed = TagSuggest.replaceActiveTagFragment(_uiState.value.tagQuery, name)
+        _uiState.update {
+            it.copy(
+                tagQuery = committed,
+                isTagKeyboardVisible = false,
+            )
+        }
         refreshSuggestions()
     }
 
@@ -113,6 +150,7 @@ class UploadPointViewModel(
                     tags = knownTags,
                     query = query,
                     limit = 2,
+                    commaSeparated = true,
                 ),
             )
         }
@@ -154,12 +192,15 @@ class UploadPointViewModel(
                 )
 
                 val noteText = _uiState.value.note.trim()
-                val tagName = _uiState.value.tagQuery.trim()
-                val tagId = TagSuggest.resolveId(knownTags, tagName)
+                val tagNames = TagSuggest.parseTagNames(_uiState.value.tagQuery)
+                val tagIds = TagSuggest.resolveIds(knownTags, tagNames)
+                val unmatched = tagNames.filter { TagSuggest.resolveId(knownTags, it) == null }
                 val extras = mutableListOf<String>()
 
                 if (noteText.isNotEmpty()) {
-                    val title = tagName.takeIf { it.isNotEmpty() && tagId == null }
+                    val title = tagNames.firstOrNull()?.takeIf {
+                        TagSuggest.resolveId(knownTags, it) == null
+                    }
                     client.createNote(
                         CreateNoteRequest(
                             title = title,
@@ -172,7 +213,7 @@ class UploadPointViewModel(
                     extras += "note"
                 }
 
-                if (tagId != null) {
+                if (tagIds.isNotEmpty()) {
                     val placeName = noteText.ifBlank {
                         placeNameHint ?: "Manual pin"
                     }
@@ -181,11 +222,12 @@ class UploadPointViewModel(
                             name = placeName,
                             latitude = currentFix.latitude,
                             longitude = currentFix.longitude,
-                            tagIds = listOf(tagId),
+                            tagIds = tagIds,
                         ),
                     )
                     extras += "tagged place"
-                } else if (tagName.isNotEmpty()) {
+                }
+                if (unmatched.isNotEmpty()) {
                     extras += "tag unmatched (not created)"
                 }
 
