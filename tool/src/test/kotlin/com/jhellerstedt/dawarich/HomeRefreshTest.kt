@@ -10,6 +10,8 @@ import com.jhellerstedt.dawarich.ui.HomeGateway
 import com.jhellerstedt.dawarich.ui.HomeViewModel
 import com.jhellerstedt.dawarich.util.LocationDisplay
 import com.jhellerstedt.dawarich.util.LocationPhase
+import com.jhellerstedt.dawarich.util.ServerReachability
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -58,6 +60,7 @@ class HomeRefreshTest {
         override val autoUploadEnabled: Flow<Boolean> = autoUploadFlow
 
         var awaitFixCalls = 0
+        var resetHttpCalls = 0
         val uploadedFixes = mutableListOf<Fix>()
         val geocodedFixes = mutableListOf<Fix>()
 
@@ -87,6 +90,10 @@ class HomeRefreshTest {
         override suspend fun uploadFix(connection: DawarichConnection, fix: Fix) {
             onUpload(connection, fix)
             uploadedFixes += fix
+        }
+
+        override fun resetHttpTransport() {
+            resetHttpCalls++
         }
     }
 
@@ -331,6 +338,91 @@ class HomeRefreshTest {
     }
 
     @Test
+    fun openUploadFailureRetriesOnLaterLeaseFixAndShowsTick() = runTest(testDispatcher) {
+        var now = 1_796_000_000_000L
+        val openFix = Fix(-37.8136, 144.9631, accuracyMeters = 8.0, timestampMs = now + 400L, source = FixSource.Current)
+        val laterFix = Fix(-37.8140, 144.9635, accuracyMeters = 7.0, timestampMs = now + 35_000L, source = FixSource.Current)
+        var uploadAttempts = 0
+        val gateway = FakeHomeGateway(
+            initialAutoUpload = true,
+            onAwaitFix = {
+                now = openFix.timestampMs!!
+                openFix
+            },
+            onReverseGeocode = { _, fix ->
+                if (fix == laterFix) "Flinders St" else null
+            },
+            onUpload = { _, _ ->
+                uploadAttempts++
+                if (uploadAttempts == 1) {
+                    throw RuntimeException("network down")
+                }
+            },
+        )
+        val vm = HomeViewModel(gateway = gateway, nowMs = { now }, sleep = { now += it })
+
+        vm.onHomeShown()
+        advanceUntilIdle()
+
+        assertEquals(LocationPhase.Ready, vm.uiState.value.locationPhase)
+        assertTrue(gateway.uploadedFixes.isEmpty())
+        assertFalse(vm.uiState.value.openUploadSucceeded)
+        assertEquals("Upload on open failed", vm.uiState.value.statusMessage)
+        assertNull(vm.uiState.value.addressLabel)
+        assertEquals(1, uploadAttempts)
+
+        now = laterFix.timestampMs!!
+        vm.onFix(laterFix)
+        advanceUntilIdle()
+
+        assertEquals(laterFix, vm.uiState.value.fix)
+        assertEquals("Flinders St", vm.uiState.value.addressLabel)
+        assertEquals(listOf(laterFix), gateway.uploadedFixes)
+        assertEquals(2, uploadAttempts)
+        assertTrue(vm.uiState.value.openUploadSucceeded)
+        assertEquals("Flinders St (GPS ±7m) ✅", vm.locationLine())
+        assertNull(vm.uiState.value.statusMessage)
+    }
+
+    @Test
+    fun openUploadFailureDoesNotLatchSoRefreshCanRetrySameSession() = runTest(testDispatcher) {
+        var now = 1_796_000_000_000L
+        val openFix = Fix(-37.8136, 144.9631, accuracyMeters = 9.0, timestampMs = now + 300L, source = FixSource.Current)
+        val refreshFix = Fix(-37.8150, 144.9650, accuracyMeters = 6.0, timestampMs = now + 8_000L, source = FixSource.Current)
+        var uploadAttempts = 0
+        val queued = ArrayDeque(listOf(openFix, refreshFix))
+        val gateway = FakeHomeGateway(
+            initialAutoUpload = true,
+            onAwaitFix = {
+                val next = queued.removeFirst()
+                now = next.timestampMs!!
+                next
+            },
+            onReverseGeocode = { _, _ -> "Collins St" },
+            onUpload = { _, _ ->
+                uploadAttempts++
+                if (uploadAttempts == 1) {
+                    throw RuntimeException("network down")
+                }
+            },
+        )
+        val vm = HomeViewModel(gateway = gateway, nowMs = { now }, sleep = { now += it })
+
+        vm.onHomeShown()
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.openUploadSucceeded)
+        assertEquals(1, uploadAttempts)
+
+        vm.refreshLocation()
+        advanceUntilIdle()
+
+        assertEquals(listOf(refreshFix), gateway.uploadedFixes)
+        assertEquals(2, uploadAttempts)
+        assertTrue(vm.uiState.value.openUploadSucceeded)
+        assertTrue(vm.locationLine().contains(LocationDisplay.UPLOAD_OK_MARK))
+    }
+
+    @Test
     fun openWithNullReverseGeocodeShowsCoordsExitsUpdatingAndUploads() = runTest(testDispatcher) {
         var now = 1_796_000_000_000L
         val freshFix = Fix(-33.9461, 151.1772, accuracyMeters = 8.0, timestampMs = now + 400L, source = FixSource.Current)
@@ -482,8 +574,139 @@ class HomeRefreshTest {
         advanceUntilIdle()
 
         assertEquals(
-            listOf("Near Starred", "Near Potential"),
+            listOf("Starred", "Potential"),
+            vm.uiState.value.nearestSections.map { it.title },
+        )
+        assertEquals(
+            listOf("Near Starred", "Far Starred"),
+            vm.uiState.value.nearestSections[0].places.map { it.place.name },
+        )
+        assertEquals(
+            listOf("Near Potential"),
+            vm.uiState.value.nearestSections[1].places.map { it.place.name },
+        )
+        assertEquals(
+            listOf("Near Starred", "Far Starred", "Near Potential"),
             vm.uiState.value.nearestPlaces.map { it.place.name },
         )
+    }
+
+    @Test
+    fun midSessionServerStallResetsHttpShowsStatusAndRetries() = runTest(testDispatcher) {
+        var now = 1_796_000_000_000L
+        val openFix = Fix(-37.8136, 144.9631, accuracyMeters = 8.0, timestampMs = now + 400L, source = FixSource.Current)
+        var networkUp = false
+        val gateway = FakeHomeGateway(
+            initialAutoUpload = true,
+            onAwaitFix = {
+                now = openFix.timestampMs!!
+                openFix
+            },
+            onReverseGeocode = { _, _ ->
+                if (!networkUp) throw RuntimeException("network down")
+                "Bourke St"
+            },
+            onUpload = { _, _ ->
+                if (!networkUp) throw RuntimeException("network down")
+            },
+        )
+        val vm = HomeViewModel(gateway = gateway, nowMs = { now }, sleep = { now += it })
+
+        vm.onHomeShown()
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.openUploadSucceeded)
+        assertTrue(gateway.resetHttpCalls >= 1)
+        val resetsAfterOpen = gateway.resetHttpCalls
+
+        now = openFix.timestampMs!! + ServerReachability.SERVER_STALL_AFTER_MS + 1_000L
+        val stalledFix = Fix(-37.8144, 144.9640, accuracyMeters = 7.0, timestampMs = now, source = FixSource.Current)
+        vm.onFix(stalledFix)
+        advanceUntilIdle()
+
+        assertTrue(gateway.resetHttpCalls > resetsAfterOpen)
+        assertEquals(ServerReachability.STALL_STATUS, vm.uiState.value.statusMessage)
+        assertFalse(vm.uiState.value.openUploadSucceeded)
+
+        networkUp = true
+        now += 2_000L
+        val recoveredFix = Fix(-37.8148, 144.9644, accuracyMeters = 6.0, timestampMs = now, source = FixSource.Current)
+        vm.onFix(recoveredFix)
+        advanceUntilIdle()
+
+        assertEquals("Bourke St", vm.uiState.value.addressLabel)
+        assertTrue(vm.uiState.value.openUploadSucceeded)
+        assertTrue(vm.locationLine().contains(LocationDisplay.UPLOAD_OK_MARK))
+        assertNull(vm.uiState.value.statusMessage)
+    }
+
+    @Test
+    fun refreshResetsHttpTransportBeforeFreshResolve() = runTest(testDispatcher) {
+        var now = 1_796_000_000_000L
+        val openFix = Fix(-37.8136, 144.9631, accuracyMeters = 8.0, timestampMs = now + 300L, source = FixSource.Current)
+        val refreshFix = Fix(-37.8150, 144.9650, accuracyMeters = 5.0, timestampMs = now + 9_000L, source = FixSource.Current)
+        val queued = ArrayDeque(listOf(openFix, refreshFix))
+        val gateway = FakeHomeGateway(
+            initialAutoUpload = true,
+            onAwaitFix = {
+                val next = queued.removeFirst()
+                now = next.timestampMs!!
+                next
+            },
+            onReverseGeocode = { _, _ -> "Swanston St" },
+        )
+        val vm = HomeViewModel(gateway = gateway, nowMs = { now }, sleep = { now += it })
+
+        vm.onHomeShown()
+        advanceUntilIdle()
+        val afterOpen = gateway.resetHttpCalls
+        assertTrue(afterOpen >= 1)
+
+        vm.refreshLocation()
+        advanceUntilIdle()
+
+        assertTrue(gateway.resetHttpCalls > afterOpen)
+        assertTrue(vm.uiState.value.openUploadSucceeded)
+        assertEquals("Swanston St (GPS ±5m) ✅", vm.locationLine())
+    }
+
+    @Test
+    fun hungUploadIsCancelledByWatchdogOnLaterLease() = runTest(testDispatcher) {
+        var now = 1_796_000_000_000L
+        val openFix = Fix(-37.8136, 144.9631, accuracyMeters = 8.0, timestampMs = now + 400L, source = FixSource.Current)
+        val hang = CompletableDeferred<Unit>()
+        var uploadStarted = 0
+        var uploadCompleted = 0
+        val gateway = FakeHomeGateway(
+            initialAutoUpload = true,
+            onAwaitFix = {
+                now = openFix.timestampMs!!
+                openFix
+            },
+            onReverseGeocode = { _, _ -> throw RuntimeException("geocode down") },
+            onUpload = { _, _ ->
+                uploadStarted++
+                if (uploadStarted == 1) {
+                    hang.await()
+                }
+                uploadCompleted++
+            },
+        )
+        val vm = HomeViewModel(gateway = gateway, nowMs = { now }, sleep = { now += it })
+
+        vm.onHomeShown()
+        advanceUntilIdle()
+        assertEquals(1, uploadStarted)
+        assertEquals(0, uploadCompleted)
+        assertFalse(hang.isCompleted)
+
+        now += 30_000L
+        val laterFix = Fix(-37.8140, 144.9638, accuracyMeters = 6.0, timestampMs = now, source = FixSource.Current)
+        vm.onFix(laterFix)
+        advanceUntilIdle()
+
+        assertTrue(uploadStarted >= 2)
+        assertEquals(1, uploadCompleted)
+        assertTrue(vm.uiState.value.openUploadSucceeded)
+        assertTrue(gateway.resetHttpCalls >= 2)
     }
 }

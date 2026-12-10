@@ -41,3 +41,90 @@ jobs:
 
       - name: Run check
         run: ./gradlew check --stacktrace
+
+  # Sideload APK without a GitHub Release/tag: download from the run's Artifacts.
+  apk:
+    name: Release APK artifact
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install Android SDK Platform 36
+        run: sdkmanager "platforms;android-36"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Write local.properties
+        run: echo "sdk.dir=$ANDROID_HOME" >> local.properties
+
+      - name: Read tool version
+        id: tool
+        run: |
+          set -euo pipefail
+          version="$(awk -F= '/^[[:space:]]*versionName[[:space:]]*=/ {
+              value = $2
+              gsub(/^[[:space:]"]+|[[:space:]"\r]+$/, "", value)
+              print value
+              exit
+          }' tool/lighttool.toml)"
+          if [[ -z "$version" ]]; then
+              echo "::error::tool/lighttool.toml has no versionName"
+              exit 1
+          fi
+          short_sha="$(echo '${{ github.event.pull_request.head.sha }}' | cut -c1-7)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "artifact=dawarich-${version}-pr${{ github.event.pull_request.number }}-${short_sha}" >> "$GITHUB_OUTPUT"
+
+      - name: Build release APK
+        run: |
+          set -euo pipefail
+          attempt=1
+          max_attempts=4
+          delay=30
+          while true; do
+            if ./gradlew :tool:assembleRelease --stacktrace; then
+              exit 0
+            fi
+            if (( attempt >= max_attempts )); then
+              echo "::error::Gradle assembleRelease failed after ${max_attempts} attempts"
+              exit 1
+            fi
+            echo "::warning::assembleRelease failed (attempt ${attempt}/${max_attempts}); retrying in ${delay}s"
+            sleep "${delay}"
+            attempt=$((attempt + 1))
+            delay=$((delay * 2))
+          done
+
+      - name: Stage APK
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          cp tool/build/outputs/apk/release/tool-release.apk \
+            "release/${{ steps.tool.outputs.artifact }}.apk"
+          echo "APK staged as release/${{ steps.tool.outputs.artifact }}.apk" >> "$GITHUB_STEP_SUMMARY"
+          echo "Download from this run's Artifacts (no GitHub Release)." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.tool.outputs.artifact }}
+          path: release/${{ steps.tool.outputs.artifact }}.apk
+          if-no-files-found: error
+          retention-days: 14

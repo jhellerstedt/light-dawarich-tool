@@ -14,11 +14,7 @@ import com.jhellerstedt.dawarich.api.models.TimelineLocationFeature
 import com.jhellerstedt.dawarich.api.models.TimelinePointGeometry
 import com.jhellerstedt.dawarich.api.models.TimelinePointProperties
 import com.jhellerstedt.dawarich.util.TagSuggest
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpRequestTimeoutException
-import io.ktor.client.plugins.HttpTimeout
-import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -28,7 +24,6 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
-import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import java.io.IOException
@@ -43,12 +38,9 @@ class DawarichClient(
         encodeDefaults = true
     }
 
-    private val client = HttpClient(OkHttp) {
-        install(HttpTimeout)
-        install(ContentNegotiation) {
-            json(json)
-        }
-    }
+    // Shared OkHttp engine with finite timeouts; [DawarichHttpTransport.reset]
+    // sheds half-open sockets after a phone-side path break.
+    private val client = DawarichHttpTransport.newHttpClient(json)
 
     suspend fun listPlaces(
         tagIds: List<Int> = emptyList(),
@@ -217,6 +209,15 @@ class DawarichClient(
 
     companion object {
         private const val USER_AGENT = "DawarichLightOS/0.2"
+
+        /** TCP connect budget for every Dawarich API call. */
+        const val CONNECT_TIMEOUT_MS: Long = 10_000L
+
+        /** Full request budget (connect + headers + body) for nearby / points. */
+        const val REQUEST_TIMEOUT_MS: Long = 20_000L
+
+        /** Idle socket read/write budget while a response is in flight. */
+        const val SOCKET_TIMEOUT_MS: Long = 20_000L
 
         fun normalizeBaseUrl(input: String): String {
             var url = input.trim()
