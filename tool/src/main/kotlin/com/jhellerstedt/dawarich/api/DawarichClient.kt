@@ -14,11 +14,7 @@ import com.jhellerstedt.dawarich.api.models.TimelineLocationFeature
 import com.jhellerstedt.dawarich.api.models.TimelinePointGeometry
 import com.jhellerstedt.dawarich.api.models.TimelinePointProperties
 import com.jhellerstedt.dawarich.util.TagSuggest
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpRequestTimeoutException
-import io.ktor.client.plugins.HttpTimeout
-import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -28,7 +24,6 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
-import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import java.io.IOException
@@ -43,19 +38,9 @@ class DawarichClient(
         encodeDefaults = true
     }
 
-    private val client = HttpClient(OkHttp) {
-        // Explicit budgets: bare install(HttpTimeout) leaves requestTimeout
-        // unlimited, so a half-open network path can stall nearby/points forever
-        // while local GPS keeps refreshing.
-        install(HttpTimeout) {
-            connectTimeoutMillis = CONNECT_TIMEOUT_MS
-            requestTimeoutMillis = REQUEST_TIMEOUT_MS
-            socketTimeoutMillis = SOCKET_TIMEOUT_MS
-        }
-        install(ContentNegotiation) {
-            json(json)
-        }
-    }
+    // Shared OkHttp engine with finite timeouts; [DawarichHttpTransport.reset]
+    // sheds half-open sockets after a phone-side path break.
+    private val client = DawarichHttpTransport.newHttpClient(json)
 
     suspend fun listPlaces(
         tagIds: List<Int> = emptyList(),
