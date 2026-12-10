@@ -88,9 +88,38 @@ class TagSuggestTest {
             listOf("Park", "Cafe"),
             TagSuggest.filterSuggestions(manyTags, query = "", recent = recent, limit = 8),
         )
+        // No recent → alphabetical shortlist (still capped).
         assertEquals(
-            emptyList(),
+            listOf("Cafe", "Coffee", "Library", "Museum", "Office", "Park", "Shop"),
             TagSuggest.filterSuggestions(manyTags, query = "", recent = emptyList(), limit = 8),
+        )
+    }
+
+    @Test
+    fun commaSeparatedSuggestionsUseActiveFragmentAndExcludeChosen() {
+        val inventory = listOf(
+            DawarichTag(id = 1, name = "Cafe"),
+            DawarichTag(id = 2, name = "Starred"),
+            DawarichTag(id = 3, name = "Street"),
+            DawarichTag(id = 4, name = "Home"),
+        )
+        assertEquals("st", TagSuggest.activeTagFragment("home, st"))
+        assertEquals(
+            "home, Starred",
+            TagSuggest.replaceActiveTagFragment("home, st", "Starred"),
+        )
+        assertEquals(
+            listOf("Starred", "Street"),
+            TagSuggest.filterSuggestions(
+                inventory,
+                query = "home, st",
+                limit = 2,
+                commaSeparated = true,
+            ),
+        )
+        assertEquals(
+            listOf("home", "Starred"),
+            TagSuggest.parseTagNames("home, Starred"),
         )
     }
 

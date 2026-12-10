@@ -9,9 +9,9 @@ The tool id is `com.jhellerstedt.dawarich`. The current version is in [`tool/lig
 You point the tool at your self-hosted Dawarich base URL (HTTP or HTTPS) and sign in from **Settings** (gear, upper right) by scanning the Account → API access QR code, or by pasting an API key. From the home screen you can:
 
 - See the current GPS fix as a nearby street address when Dawarich reverse-geocoding works (coordinates as fallback); each home open shows `<updating …>` first (never the previous point or a stale cached LightOS fix), then a fresh Current GPS fix when ready, then ✅ after a successful continuous-tracking open-upload
-- Home nests the **two nearest** cached places (tap through for sync / tag filter / star; filter blank shows at most two recent tags, typing shows autocomplete)
-- Star / save a place at the current fix
-- Manually upload the current fix as a timeline point, with an optional note and tag (tag suggestions come from place tags on the server)
+- Home shows nearest places in **two preferred-tag sections** (2 places each) when Settings nearby tags are set; upward-arrow opens manual upload
+- Places: filter with live tag suggestions above the keyboard; **+** stars/saves a place here; sync on the bottom bar
+- Manually upload the current fix as a timeline point, with an optional note and comma-separated tags (live suggestions)
 - Continuous tracking (on by default; Settings toggle): upload one point each time Home is shown after a fresh GPS fix is ready (≤50m, ≤15s old, wait up to 20s; no background lease yet). Stale cached fixes and the LightOS default location are never uploaded. Home location line gets ✅ only after that open-upload succeeds; tapping Home's Refresh button forces a fresh GPS fix and uploads a new point when signed in (even when continuous tracking is off)
 
 Places are cached on the phone so the nearest list still opens offline. On the home screen the location fix and nearest preview refresh every **30 seconds** (`LocationHelper.HOME_POLL_INTERVAL`) to save battery and reverse-geocode traffic; Places and Upload still poll about every 2 seconds. There is no deep link into Light Directions; the tool shows address/coordinates and distance so you can open Directions yourself. The unofficial-client notice lives under **Settings → About**.

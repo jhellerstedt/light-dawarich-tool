@@ -14,6 +14,7 @@ import com.jhellerstedt.dawarich.util.ContinuousTracking
 import com.jhellerstedt.dawarich.util.LocationDisplay
 import com.jhellerstedt.dawarich.util.LocationPhase
 import com.jhellerstedt.dawarich.util.NearbyDefaults
+import com.jhellerstedt.dawarich.util.NearbyTagSection
 import com.jhellerstedt.dawarich.util.OpenLocationUx
 import com.jhellerstedt.dawarich.util.PlaceDistance
 import com.jhellerstedt.dawarich.util.ServerReachability
@@ -40,7 +41,9 @@ data class HomeUiState(
     val locationPhase: LocationPhase = LocationPhase.Updating,
     /** True after open-upload or explicit Refresh upload POSTs successfully. */
     val openUploadSucceeded: Boolean = false,
-    /** Up to two nearest cached places for the home preview. */
+    /** Sections: one per preferred tag (2 places each), or a single Nearest fallback. */
+    val nearestSections: List<NearbyTagSection> = emptyList(),
+    /** Flat list kept for tests / callers that still read nearestPlaces. */
     val nearestPlaces: List<PlaceDistance> = emptyList(),
     val statusMessage: String? = null,
     val errorMessage: String? = null,
@@ -236,17 +239,23 @@ class HomeViewModel internal constructor(
 
     private fun recomputeNearest() {
         val origin = _uiState.value.fix?.toLatLng()
-        val nearest = if (origin == null) {
+        val sections = if (origin == null) {
             emptyList()
         } else {
-            NearbyDefaults.select(
+            NearbyDefaults.selectSections(
                 origin = origin,
                 places = cachedPlaces,
                 preferredTagNames = preferredNearbyTags,
+                placesPerTag = NearbyDefaults.PLACES_PER_TAG,
                 fallbackLimit = HOME_NEAREST_LIMIT,
             )
         }
-        _uiState.update { it.copy(nearestPlaces = nearest) }
+        _uiState.update {
+            it.copy(
+                nearestSections = sections,
+                nearestPlaces = sections.flatMap { section -> section.places },
+            )
+        }
     }
 
     fun clearMessages() {
@@ -266,6 +275,7 @@ class HomeViewModel internal constructor(
                 openUploadSucceeded = reset.openUploadSucceeded,
                 statusMessage = reset.statusMessage,
                 nearestPlaces = emptyList(),
+                nearestSections = emptyList(),
             )
         }
     }
