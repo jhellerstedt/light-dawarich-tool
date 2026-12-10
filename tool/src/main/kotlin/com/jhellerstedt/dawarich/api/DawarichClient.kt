@@ -44,7 +44,14 @@ class DawarichClient(
     }
 
     private val client = HttpClient(OkHttp) {
-        install(HttpTimeout)
+        // Explicit budgets: bare install(HttpTimeout) leaves requestTimeout
+        // unlimited, so a half-open network path can stall nearby/points forever
+        // while local GPS keeps refreshing.
+        install(HttpTimeout) {
+            connectTimeoutMillis = CONNECT_TIMEOUT_MS
+            requestTimeoutMillis = REQUEST_TIMEOUT_MS
+            socketTimeoutMillis = SOCKET_TIMEOUT_MS
+        }
         install(ContentNegotiation) {
             json(json)
         }
@@ -217,6 +224,15 @@ class DawarichClient(
 
     companion object {
         private const val USER_AGENT = "DawarichLightOS/0.2"
+
+        /** TCP connect budget for every Dawarich API call. */
+        const val CONNECT_TIMEOUT_MS: Long = 10_000L
+
+        /** Full request budget (connect + headers + body) for nearby / points. */
+        const val REQUEST_TIMEOUT_MS: Long = 20_000L
+
+        /** Idle socket read/write budget while a response is in flight. */
+        const val SOCKET_TIMEOUT_MS: Long = 20_000L
 
         fun normalizeBaseUrl(input: String): String {
             var url = input.trim()

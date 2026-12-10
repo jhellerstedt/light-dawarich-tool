@@ -324,7 +324,9 @@ class HomeViewModel internal constructor(
      * or when triggered by an explicit Home Refresh tap.
      * Runs only after [restartOpenLocationResolve] has a Ready fresh Current fix.
      * Never uploads stale cached fixes or the LightOS default location.
-     * Does not retry after a network failure in the same resolve.
+     * Latches [uploadedOnOpen] only after a successful POST so a failed/hung
+     * attempt can retry on the next lease poll, Refresh, or home re-enter
+     * without requiring a phone hard power cycle.
      */
     private fun maybeUploadOnOpen() {
         val forceUpload = forceUploadForCurrentResolve
@@ -349,10 +351,16 @@ class HomeViewModel internal constructor(
         uploadOnOpenJob = viewModelScope.launch {
             val connection = gateway.getConnection() ?: return@launch
             if (!forceUpload && !gateway.isAutoUploadEnabled()) return@launch
-            uploadedOnOpen = true
             try {
                 gateway.uploadFix(connection, fix)
-                _uiState.update { it.copy(openUploadSucceeded = true) }
+                uploadedOnOpen = true
+                forceUploadForCurrentResolve = false
+                _uiState.update {
+                    it.copy(
+                        openUploadSucceeded = true,
+                        statusMessage = null,
+                    )
+                }
             } catch (_: Exception) {
                 _uiState.update {
                     it.copy(
