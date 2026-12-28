@@ -136,12 +136,12 @@ class HomeScreen(sealedActivity: SealedLightActivity) :
                             )
                         }
 
-                        LightText(
-                            text = "Nearest places",
-                            variant = LightTextVariant.Superfine,
-                            modifier = Modifier.padding(top = 0.5f.gridUnitsAsDp()),
-                        )
-                        if (state.nearestPlaces.isEmpty()) {
+                        if (state.nearestSections.isEmpty()) {
+                            LightText(
+                                text = "Nearest places",
+                                variant = LightTextVariant.Superfine,
+                                modifier = Modifier.padding(top = 0.5f.gridUnitsAsDp()),
+                            )
                             LightText(
                                 text = "None nearby — tap for sync / filter",
                                 variant = LightTextVariant.Copy,
@@ -155,24 +155,31 @@ class HomeScreen(sealedActivity: SealedLightActivity) :
                                     }),
                             )
                         } else {
-                            state.nearestPlaces.forEach { item ->
-                                val distance = if (item.distanceMeters.isFinite()) {
-                                    Geo.formatDistance(item.distanceMeters)
-                                } else {
-                                    "—"
-                                }
+                            state.nearestSections.forEach { section ->
                                 LightText(
-                                    text = "${item.place.name} · $distance",
-                                    variant = LightTextVariant.Copy,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 0.35f.gridUnitsAsDp())
-                                        .lightClickable(onClick = {
-                                            navigateTo(screenFactory = { PlacesScreen(it) }) {
-                                                viewModel.reloadNearestPreview()
-                                            }
-                                        }),
+                                    text = section.title,
+                                    variant = LightTextVariant.Superfine,
+                                    modifier = Modifier.padding(top = 0.75f.gridUnitsAsDp()),
                                 )
+                                section.places.forEach { item ->
+                                    val distance = if (item.distanceMeters.isFinite()) {
+                                        Geo.formatDistance(item.distanceMeters)
+                                    } else {
+                                        "—"
+                                    }
+                                    LightText(
+                                        text = "${item.place.name} · $distance",
+                                        variant = LightTextVariant.Copy,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 0.35f.gridUnitsAsDp())
+                                            .lightClickable(onClick = {
+                                                navigateTo(screenFactory = { PlacesScreen(it) }) {
+                                                    viewModel.reloadNearestPreview()
+                                                }
+                                            }),
+                                    )
+                                }
                             }
                         }
                         LightText(
@@ -180,15 +187,6 @@ class HomeScreen(sealedActivity: SealedLightActivity) :
                             variant = LightTextVariant.Superfine,
                             modifier = Modifier.padding(bottom = 0.75f.gridUnitsAsDp()),
                         )
-
-                        MenuRow("Upload current point") {
-                            navigateTo(screenFactory = { UploadPointScreen(it) }) {
-                                viewModel.clearMessages()
-                                if (it == true) {
-                                    viewModel.refreshConnection()
-                                }
-                            }
-                        }
 
                         if (state.busy) {
                             LightText(
@@ -214,14 +212,25 @@ class HomeScreen(sealedActivity: SealedLightActivity) :
                         }
                     }
 
+                    // Refresh left; upward-arrow upload FAB on the bottom-right.
                     LightBottomBar(
                         items = listOf(
                             LightBarButton.LightIcon(
                                 icon = LightIcons.REFRESH,
-                                onClick = {
-                                    viewModel.refreshLocation()
-                                },
+                                onClick = { viewModel.refreshLocation() },
                                 contentDescription = "Refresh",
+                            ),
+                            LightBarButton.LightIcon(
+                                icon = LightIcons.UP,
+                                onClick = {
+                                    navigateTo(screenFactory = { UploadPointScreen(it) }) {
+                                        viewModel.clearMessages()
+                                        if (it == true) {
+                                            viewModel.refreshConnection()
+                                        }
+                                    }
+                                },
+                                contentDescription = "Upload current point",
                             ),
                         ),
                     )
@@ -229,16 +238,4 @@ class HomeScreen(sealedActivity: SealedLightActivity) :
             }
         }
     }
-}
-
-@Composable
-private fun MenuRow(label: String, onClick: () -> Unit) {
-    LightText(
-        text = label,
-        variant = LightTextVariant.Copy,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 0.75f.gridUnitsAsDp())
-            .lightClickable(onClick = onClick),
-    )
 }

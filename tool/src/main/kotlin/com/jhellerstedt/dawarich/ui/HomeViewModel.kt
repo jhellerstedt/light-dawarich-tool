@@ -1,6 +1,8 @@
 package com.jhellerstedt.dawarich.ui
 
 import androidx.lifecycle.viewModelScope
+import com.jhellerstedt.dawarich.api.DawarichClient
+import com.jhellerstedt.dawarich.api.DawarichHttpTransport
 import com.jhellerstedt.dawarich.api.TimelinePointInput
 import com.jhellerstedt.dawarich.api.models.DawarichPlace
 import com.jhellerstedt.dawarich.data.DawarichConnection
@@ -12,10 +14,13 @@ import com.jhellerstedt.dawarich.util.ContinuousTracking
 import com.jhellerstedt.dawarich.util.LocationDisplay
 import com.jhellerstedt.dawarich.util.LocationPhase
 import com.jhellerstedt.dawarich.util.NearbyDefaults
+import com.jhellerstedt.dawarich.util.NearbyTagSection
 import com.jhellerstedt.dawarich.util.OpenLocationUx
 import com.jhellerstedt.dawarich.util.PlaceDistance
+import com.jhellerstedt.dawarich.util.ServerReachability
 import com.thelightphone.sdk.LightViewModel
 import com.thelightphone.sdk.SimpleLightScreen
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -36,7 +41,9 @@ data class HomeUiState(
     val locationPhase: LocationPhase = LocationPhase.Updating,
     /** True after open-upload or explicit Refresh upload POSTs successfully. */
     val openUploadSucceeded: Boolean = false,
-    /** Up to two nearest cached places for the home preview. */
+    /** Sections: one per preferred tag (2 places each), or a single Nearest fallback. */
+    val nearestSections: List<NearbyTagSection> = emptyList(),
+    /** Flat list kept for tests / callers that still read nearestPlaces. */
     val nearestPlaces: List<PlaceDistance> = emptyList(),
     val statusMessage: String? = null,
     val errorMessage: String? = null,
@@ -52,6 +59,8 @@ internal interface HomeGateway {
     suspend fun awaitAcceptableCurrentFix(): Fix?
     suspend fun reverseGeocode(connection: DawarichConnection, fix: Fix): String?
     suspend fun uploadFix(connection: DawarichConnection, fix: Fix)
+    /** Drop pooled OkHttp sockets after a phone-side path break. */
+    fun resetHttpTransport()
 }
 
 private class DefaultHomeGateway(
@@ -101,6 +110,10 @@ private class DefaultHomeGateway(
             client.close()
         }
     }
+
+    override fun resetHttpTransport() {
+        DawarichHttpTransport.reset()
+    }
 }
 
 class HomeViewModel internal constructor(
@@ -121,6 +134,11 @@ class HomeViewModel internal constructor(
     private var openLocationJob: Job? = null
     private var uploadOnOpenJob: Job? = null
     private var openMinFreshTimestampMs: Long? = null
+    private var lastServerSuccessMs: Long? = null
+    /** First failure after the last success; cleared on success so the stall window sticks. */
+    private var unresolvedFailureSinceMs: Long? = null
+    private var geocodeStartedMs: Long? = null
+    private var uploadStartedMs: Long? = null
 
     init {
         viewModelScope.launch {
@@ -159,9 +177,9 @@ class HomeViewModel internal constructor(
     }
 
     /**
-     * Manual refresh from the Home bottom bar: force fresh GPS acquisition,
-     * refresh connection/places/geocode, and upload the new point when signed in
-     * (even if continuous tracking is off).
+     * Manual refresh from the Home bottom bar: reset HTTP transport, force fresh
+     * GPS acquisition, refresh connection/places/geocode, and upload the new
+     * point when signed in (even if continuous tracking is off).
      */
     fun refreshLocation() {
         clearMessages()
@@ -205,6 +223,7 @@ class HomeViewModel internal constructor(
             )
         }
         recomputeNearest()
+        recoverIfServerStalled()
         requestReverseGeocode(acceptedFix)
         maybeUploadOnOpen()
     }
@@ -220,17 +239,23 @@ class HomeViewModel internal constructor(
 
     private fun recomputeNearest() {
         val origin = _uiState.value.fix?.toLatLng()
-        val nearest = if (origin == null) {
+        val sections = if (origin == null) {
             emptyList()
         } else {
-            NearbyDefaults.select(
+            NearbyDefaults.selectSections(
                 origin = origin,
                 places = cachedPlaces,
                 preferredTagNames = preferredNearbyTags,
+                placesPerTag = NearbyDefaults.PLACES_PER_TAG,
                 fallbackLimit = HOME_NEAREST_LIMIT,
             )
         }
-        _uiState.update { it.copy(nearestPlaces = nearest) }
+        _uiState.update {
+            it.copy(
+                nearestSections = sections,
+                nearestPlaces = sections.flatMap { section -> section.places },
+            )
+        }
     }
 
     fun clearMessages() {
@@ -241,10 +266,7 @@ class HomeViewModel internal constructor(
         val reset = OpenLocationUx.homeEnterReset()
         uploadedOnOpen = OpenLocationUx.uploadLatchAfterHomeEnter()
         forceUploadForCurrentResolve = forceUpload
-        uploadOnOpenJob?.cancel()
-        uploadOnOpenJob = null
-        geocodeJob?.cancel()
-        geocodeJob = null
+        cancelServerJobs()
         _uiState.update {
             it.copy(
                 locationPhase = reset.locationPhase,
@@ -253,13 +275,14 @@ class HomeViewModel internal constructor(
                 openUploadSucceeded = reset.openUploadSucceeded,
                 statusMessage = reset.statusMessage,
                 nearestPlaces = emptyList(),
+                nearestSections = emptyList(),
             )
         }
     }
 
     /**
-     * Every home enter / tool resume / explicit Refresh: clear any previous
-     * location string, show `<updating …>` for at least
+     * Every home enter / tool resume / explicit Refresh: reset HTTP transport,
+     * clear any previous location string, show `<updating …>` for at least
      * [OpenLocationUx.MIN_UPDATING_VISIBLE], wait for an acceptable fresh
      * Current GPS fix (never stale cached or Default), then mark
      * [LocationPhase.Ready] (coordinates on the location line), reverse-geocode
@@ -273,6 +296,7 @@ class HomeViewModel internal constructor(
      */
     private fun restartOpenLocationResolve(forceUpload: Boolean) {
         openLocationJob?.cancel()
+        gateway.resetHttpTransport()
         applyHomeEnterReset(forceUpload = forceUpload)
         val startedAtMs = nowMs()
         openMinFreshTimestampMs =
@@ -324,7 +348,9 @@ class HomeViewModel internal constructor(
      * or when triggered by an explicit Home Refresh tap.
      * Runs only after [restartOpenLocationResolve] has a Ready fresh Current fix.
      * Never uploads stale cached fixes or the LightOS default location.
-     * Does not retry after a network failure in the same resolve.
+     * Latches [uploadedOnOpen] only after a successful POST so a failed/hung
+     * attempt can retry on the next lease poll, Refresh, or home re-enter
+     * without requiring a phone hard power cycle.
      */
     private fun maybeUploadOnOpen() {
         val forceUpload = forceUploadForCurrentResolve
@@ -346,24 +372,33 @@ class HomeViewModel internal constructor(
             )
         } ?: return
         if (uploadOnOpenJob?.isActive == true) return
+        uploadStartedMs = nowMs()
         uploadOnOpenJob = viewModelScope.launch {
             val connection = gateway.getConnection() ?: return@launch
             if (!forceUpload && !gateway.isAutoUploadEnabled()) return@launch
-            uploadedOnOpen = true
             try {
                 gateway.uploadFix(connection, fix)
-                _uiState.update { it.copy(openUploadSucceeded = true) }
+                markServerSuccess()
+                uploadedOnOpen = true
+                forceUploadForCurrentResolve = false
+                _uiState.update {
+                    it.copy(
+                        openUploadSucceeded = true,
+                        statusMessage = null,
+                    )
+                }
+            } catch (error: CancellationException) {
+                throw error
             } catch (_: Exception) {
+                markServerFailure()
                 _uiState.update {
                     it.copy(
                         openUploadSucceeded = false,
-                        statusMessage = if (forceUpload) {
-                            "Upload failed"
-                        } else {
-                            "Upload on open failed"
-                        },
+                        statusMessage = stallOrUploadFailureMessage(forceUpload = forceUpload),
                     )
                 }
+            } finally {
+                uploadStartedMs = null
             }
         }
     }
@@ -375,6 +410,7 @@ class HomeViewModel internal constructor(
      */
     private fun requestReverseGeocode(fix: Fix) {
         geocodeJob?.cancel()
+        geocodeStartedMs = nowMs()
         geocodeJob = viewModelScope.launch {
             val connection = gateway.getConnection()
             if (connection == null) {
@@ -383,11 +419,122 @@ class HomeViewModel internal constructor(
             }
             try {
                 val label = gateway.reverseGeocode(connection, fix)
-                _uiState.update { it.copy(addressLabel = label) }
+                markServerSuccess()
+                _uiState.update {
+                    it.copy(
+                        addressLabel = label,
+                        statusMessage = if (it.statusMessage == ServerReachability.STALL_STATUS) {
+                            null
+                        } else {
+                            it.statusMessage
+                        },
+                    )
+                }
+            } catch (error: CancellationException) {
+                throw error
             } catch (_: Exception) {
-                _uiState.update { it.copy(addressLabel = null) }
+                markServerFailure()
+                _uiState.update {
+                    it.copy(
+                        addressLabel = null,
+                        statusMessage = stallOrUploadFailureMessage(
+                            forceUpload = forceUploadForCurrentResolve,
+                            geocodeOnly = true,
+                        ),
+                    )
+                }
+            } finally {
+                geocodeStartedMs = null
             }
         }
+    }
+
+    /**
+     * When GPS keeps moving but nearby/points have not succeeded for
+     * [ServerReachability.SERVER_STALL_AFTER_MS], cancel hung work, reset OkHttp,
+     * surface a Refresh hint, and let the caller retry geocode/upload.
+     */
+    private fun recoverIfServerStalled() {
+        cancelHungServerJobs()
+        val state = _uiState.value
+        val stalled = ServerReachability.isStalled(
+            configured = state.configured,
+            locationReady = state.locationPhase == LocationPhase.Ready,
+            nowMs = nowMs(),
+            unresolvedFailureSinceMs = unresolvedFailureSinceMs,
+        )
+        if (!stalled) return
+        cancelServerJobs()
+        gateway.resetHttpTransport()
+        _uiState.update { it.copy(statusMessage = ServerReachability.STALL_STATUS) }
+    }
+
+    private fun cancelHungServerJobs() {
+        val now = nowMs()
+        if (ServerReachability.shouldCancelHungJob(
+                nowMs = now,
+                jobStartedMs = geocodeStartedMs,
+                requestTimeoutMs = DawarichClient.REQUEST_TIMEOUT_MS,
+            )
+        ) {
+            geocodeJob?.cancel()
+            geocodeJob = null
+            geocodeStartedMs = null
+            markServerFailure()
+            gateway.resetHttpTransport()
+        }
+        if (ServerReachability.shouldCancelHungJob(
+                nowMs = now,
+                jobStartedMs = uploadStartedMs,
+                requestTimeoutMs = DawarichClient.REQUEST_TIMEOUT_MS,
+            )
+        ) {
+            uploadOnOpenJob?.cancel()
+            uploadOnOpenJob = null
+            uploadStartedMs = null
+            markServerFailure()
+            gateway.resetHttpTransport()
+        }
+    }
+
+    private fun cancelServerJobs() {
+        uploadOnOpenJob?.cancel()
+        uploadOnOpenJob = null
+        uploadStartedMs = null
+        geocodeJob?.cancel()
+        geocodeJob = null
+        geocodeStartedMs = null
+    }
+
+    private fun markServerSuccess() {
+        lastServerSuccessMs = nowMs()
+        unresolvedFailureSinceMs = null
+    }
+
+    private fun markServerFailure() {
+        if (unresolvedFailureSinceMs == null) {
+            unresolvedFailureSinceMs = nowMs()
+        }
+    }
+
+    private fun stallOrUploadFailureMessage(
+        forceUpload: Boolean,
+        geocodeOnly: Boolean = false,
+    ): String? {
+        val state = _uiState.value
+        if (state.statusMessage == ServerReachability.STALL_STATUS ||
+            ServerReachability.isStalled(
+                configured = state.configured,
+                locationReady = state.locationPhase == LocationPhase.Ready,
+                nowMs = nowMs(),
+                unresolvedFailureSinceMs = unresolvedFailureSinceMs,
+            )
+        ) {
+            return ServerReachability.STALL_STATUS
+        }
+        // Geocode failure alone keeps any existing upload status; otherwise quiet.
+        if (geocodeOnly) return state.statusMessage
+        return if (forceUpload) "Upload failed" else "Upload on open failed"
     }
 
     fun locationLine(state: HomeUiState = _uiState.value): String =
