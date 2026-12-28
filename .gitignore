@@ -57,3 +57,7 @@ __pycache__/
 ### Signing keys ###
 /signer/keys/
 /keystore.properties
+
+### Setup QR (contains the API key) ###
+dawarich-setup-qr.png
+*-setup-qr.png

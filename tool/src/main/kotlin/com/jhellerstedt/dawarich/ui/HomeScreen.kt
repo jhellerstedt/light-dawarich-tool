@@ -112,9 +112,23 @@ class HomeScreen(sealedActivity: SealedLightActivity) :
                     ) {
                         if (!state.configured) {
                             LightText(
-                                text = "Not configured — open Settings (gear)",
+                                text = "Not configured — Scan QR or open Settings (gear)",
                                 variant = LightTextVariant.Copy,
-                                modifier = Modifier.padding(bottom = 1f.gridUnitsAsDp()),
+                                modifier = Modifier.padding(bottom = 0.5f.gridUnitsAsDp()),
+                            )
+                            LightText(
+                                text = "Scan QR",
+                                variant = LightTextVariant.Copy,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 0.5f.gridUnitsAsDp())
+                                    .lightClickable(onClick = {
+                                        navigateTo(screenFactory = { QrLoginScreen(it) }) { result ->
+                                            result
+                                                .onSuccess { raw -> viewModel.saveFromQr(raw) }
+                                                .onFailure { error -> viewModel.onQrScanFailed(error) }
+                                        }
+                                    }),
                             )
                         }
 
