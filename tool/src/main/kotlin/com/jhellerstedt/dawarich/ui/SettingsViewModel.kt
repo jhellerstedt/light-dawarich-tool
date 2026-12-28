@@ -3,11 +3,13 @@ package com.jhellerstedt.dawarich.ui
 import androidx.lifecycle.viewModelScope
 import com.jhellerstedt.dawarich.api.DawarichClient
 import com.jhellerstedt.dawarich.api.DawarichQrCredentials
+import com.jhellerstedt.dawarich.api.models.DawarichPlace
 import com.jhellerstedt.dawarich.api.models.DawarichTag
 import com.jhellerstedt.dawarich.data.DawarichSettings
 import com.jhellerstedt.dawarich.util.ContinuousTracking
 import com.jhellerstedt.dawarich.util.NearbyDefaults
 import com.jhellerstedt.dawarich.util.TagSuggest
+import com.jhellerstedt.dawarich.util.VisitedPlaceSuggest
 import com.thelightphone.sdk.LightViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -47,6 +49,8 @@ class SettingsViewModel(
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
 
     private var knownTags: List<DawarichTag> = emptyList()
+    private var cachedPlaces: List<DawarichPlace> = emptyList()
+    private var starTagId: Int? = null
 
     init {
         viewModelScope.launch { reload() }
@@ -56,7 +60,9 @@ class SettingsViewModel(
         val connection = settings.getConnection()
         val preferred = settings.loadPreferredNearbyTags()
         knownTags = TagSuggest.uniqueSorted(settings.loadCachedTags())
+        cachedPlaces = settings.loadCachedPlaces()
         val starId = connection?.starTagId
+        starTagId = starId
         _uiState.update {
             it.copy(
                 baseUrl = connection?.baseUrl.orEmpty(),
@@ -155,11 +161,7 @@ class SettingsViewModel(
                 editingField = field,
                 tagDraftQuery = input.query,
                 isTagKeyboardVisible = input.isKeyboardVisible,
-                tagSuggestions = TagSuggest.filterSuggestions(
-                    tags = knownTags,
-                    query = input.query,
-                    limit = 2,
-                ),
+                tagSuggestions = suggestionsFor(field, input.query),
                 statusMessage = null,
                 errorMessage = null,
             )
@@ -171,7 +173,12 @@ class SettingsViewModel(
         val field = state.editingField
         val draft = state.tagDraftQuery
         _uiState.update { it.copy(isTagKeyboardVisible = false) }
-        if (field != null) {
+        if (field == SettingsTagField.Star &&
+            VisitedPlaceSuggest.isVisitedPlaceRow(draft, cachedPlaces)
+        ) {
+            // Dismissing a place suggestion must not save the place name as the Star tag.
+            commitTagField(field, starTagDisplay(starTagId))
+        } else if (field != null) {
             commitTagField(field, draft)
         } else {
             _uiState.update {
@@ -195,18 +202,40 @@ class SettingsViewModel(
                 editingField = field,
                 tagDraftQuery = input.query,
                 isTagKeyboardVisible = input.isKeyboardVisible,
-                tagSuggestions = TagSuggest.filterSuggestions(
-                    tags = knownTags,
-                    query = input.query,
-                    limit = 2,
-                ),
+                tagSuggestions = suggestionsFor(field, input.query),
             )
         }
     }
 
     fun selectTagSuggestion(name: String) {
         val field = _uiState.value.editingField ?: return
-        commitTagField(field, name)
+        val committed = if (field == SettingsTagField.Star &&
+            VisitedPlaceSuggest.isVisitedPlaceRow(name, cachedPlaces)
+        ) {
+            // Place rows are shown with the Star tag; committing Star keeps the tag field valid.
+            starTagDisplay(starTagId)
+        } else {
+            name
+        }
+        commitTagField(field, committed)
+    }
+
+    private fun suggestionsFor(field: SettingsTagField, query: String): List<String> {
+        if (field == SettingsTagField.Star) {
+            return VisitedPlaceSuggest.suggestions(
+                places = cachedPlaces,
+                tags = knownTags,
+                query = query,
+                starTagId = starTagId,
+                limit = 2,
+                leadWithVisitedPlace = true,
+            )
+        }
+        return TagSuggest.filterSuggestions(
+            tags = knownTags,
+            query = query,
+            limit = 2,
+        )
     }
 
     fun savePreferredNearbyTag(slot: Int, raw: String) {

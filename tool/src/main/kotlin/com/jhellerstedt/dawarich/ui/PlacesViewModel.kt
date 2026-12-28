@@ -12,6 +12,7 @@ import com.jhellerstedt.dawarich.util.Geo
 import com.jhellerstedt.dawarich.util.NearbyDefaults
 import com.jhellerstedt.dawarich.util.PlaceDistance
 import com.jhellerstedt.dawarich.util.TagSuggest
+import com.jhellerstedt.dawarich.util.VisitedPlaceSuggest
 import com.thelightphone.sdk.LightViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -42,11 +43,13 @@ class PlacesViewModel(
 
     private var allPlaces: List<DawarichPlace> = emptyList()
     private var knownTags: List<DawarichTag> = emptyList()
+    private var starTagId: Int? = null
 
     init {
         viewModelScope.launch {
             allPlaces = settings.loadCachedPlaces()
             knownTags = settings.loadCachedTags()
+            starTagId = settings.getConnection()?.starTagId
             val recent = settings.loadRecentFilterTags()
             val preferred = settings.loadPreferredNearbyTags()
             _uiState.update {
@@ -108,7 +111,13 @@ class PlacesViewModel(
     }
 
     fun selectFilterTag(name: String) {
-        val committed = TagSuggest.replaceActiveTagFragment(_uiState.value.filterTagQuery, name)
+        val placeName = VisitedPlaceSuggest.placeNameFromSuggestion(name)
+        val selected = if (allPlaces.any { it.name.equals(placeName, ignoreCase = true) }) {
+            placeName
+        } else {
+            name
+        }
+        val committed = TagSuggest.replaceActiveTagFragment(_uiState.value.filterTagQuery, selected)
         _uiState.update { state ->
             val next = TagFilterInputState(
                 query = committed,
@@ -121,7 +130,9 @@ class PlacesViewModel(
         }
         refreshSuggestions()
         recompute()
-        viewModelScope.launch { rememberFilterTag(name) }
+        if (TagSuggest.resolveId(knownTags, selected) != null) {
+            viewModelScope.launch { rememberFilterTag(selected) }
+        }
     }
 
     fun clearFilterTag() {
@@ -150,6 +161,7 @@ class PlacesViewModel(
             val client = settings.openClient(connection)
             try {
                 val starTag = connection.starTagId
+                starTagId = starTag
                 val places = client.listPlaces(
                     tagIds = listOfNotNull(starTag),
                     filter = null,
@@ -261,10 +273,11 @@ class PlacesViewModel(
         val state = _uiState.value
         _uiState.update {
             it.copy(
-                tagSuggestions = TagSuggest.filterSuggestions(
+                tagSuggestions = VisitedPlaceSuggest.suggestions(
+                    places = allPlaces,
                     tags = knownTags,
                     query = state.filterTagQuery,
-                    recent = emptyList(),
+                    starTagId = starTagId,
                     limit = 2,
                     commaSeparated = true,
                 ),
@@ -279,17 +292,27 @@ class PlacesViewModel(
         val query = state.filterTagQuery.trim()
         val names = TagSuggest.parseTagNames(query)
         val resolved = TagSuggest.resolveIds(knownTags, names)
+        val nameMatched = query.isNotEmpty() && allPlaces.any {
+            VisitedPlaceSuggest.placeNameMatches(it.name, query) ||
+                it.name.equals(VisitedPlaceSuggest.placeNameFromSuggestion(query), ignoreCase = true)
+        }
         val tagIds = when {
             query.isEmpty() -> emptySet()
             resolved.isNotEmpty() -> resolved.toSet()
-            // Typed text that matches no known tag → empty result.
+            // Place-name query: keep name matches even when no tag resolves.
+            nameMatched -> emptySet()
+            // Typed text that matches no known tag or place → empty result.
             else -> setOf(-1)
         }
         val ranked = if (origin == null) {
-            val filtered = if (tagIds.isEmpty()) {
-                allPlaces
-            } else {
-                allPlaces.filter { place -> place.tags.any { it.id in tagIds } }
+            val filtered = when {
+                query.isEmpty() -> allPlaces
+                nameMatched && resolved.isEmpty() -> allPlaces.filter {
+                    VisitedPlaceSuggest.placeNameMatches(it.name, query) ||
+                        it.name.equals(VisitedPlaceSuggest.placeNameFromSuggestion(query), ignoreCase = true)
+                }
+                tagIds.isEmpty() -> allPlaces
+                else -> allPlaces.filter { place -> place.tags.any { it.id in tagIds } }
             }
             filtered
                 .sortedBy { it.name.lowercase() }
@@ -306,7 +329,18 @@ class PlacesViewModel(
                 .filterNot { it.place.id in preferredIds }
             preferred + rest
         } else {
-            Geo.nearestPlaces(origin, allPlaces, tagIds = tagIds)
+            val byTag = Geo.nearestPlaces(origin, allPlaces, tagIds = tagIds)
+            if (!nameMatched || resolved.isNotEmpty()) {
+                byTag
+            } else {
+                byTag.filter {
+                    VisitedPlaceSuggest.placeNameMatches(it.place.name, query) ||
+                        it.place.name.equals(
+                            VisitedPlaceSuggest.placeNameFromSuggestion(query),
+                            ignoreCase = true,
+                        )
+                }
+            }
         }
         _uiState.update { it.copy(places = ranked) }
     }
