@@ -6,7 +6,7 @@ The tool id is `com.jhellerstedt.dawarich`. The current version is in [`tool/lig
 
 ## What it does
 
-You point the tool at your self-hosted Dawarich base URL (HTTP or HTTPS) and sign in from **Settings** (gear, upper right) by scanning the Account → API access QR code, or by pasting an API key. From the home screen you can:
+You point the tool at your self-hosted Dawarich base URL (HTTP or HTTPS) and sign in by scanning a QR code, or by pasting the server URL and API key in **Settings** (gear, upper right). From the home screen you can:
 
 - See the current GPS fix as a nearby street address when Dawarich reverse-geocoding works (coordinates as fallback); each home open shows `<updating …>` first (never the previous point or a stale cached LightOS fix), then a fresh Current GPS fix when ready, then ✅ after a successful continuous-tracking open-upload
 - Home nests the **two nearest** cached places (tap through for sync / tag filter / star; filter blank shows at most two recent tags, typing shows autocomplete)
@@ -21,6 +21,34 @@ Places are cached on the phone so the nearest list still opens offline. On the h
 The tool talks only to the Dawarich URL you enter. Requests send your API key as the `api_key` query parameter. Places you create and timeline points you upload go to that server.
 
 The API key is stored on the phone, encrypted with the Android keystore. There is no analytics.
+
+## Sign in with a QR code
+
+Manual entry still works: Settings → Server URL, then Settings → API key.
+
+To avoid typing the key on the phone, make a setup QR on your Mac and scan it:
+
+1. In Dawarich, open **Account → API access** and copy the API key. You can also scan that page's QR on the phone instead of making a new one.
+2. On the Mac, install `qrencode` if needed (`brew install qrencode`), then from this repo:
+
+   ```bash
+   scripts/make-setup-qr.sh --terminal https://dawarich.example.com
+   ```
+
+   The script prompts for the API key without echoing it (or reads `DAWARICH_API_KEY`). It writes `dawarich-setup-qr.png` and, with `--terminal`, draws the code in the terminal. For a LAN `http://` server, pass `--allow-http`. The key is never a command-line argument.
+
+3. On the phone, tap **Scan QR** on the home screen when the tool is not configured, or **Settings → Scan QR**. Allow camera access and point the camera at the code.
+4. The tool reads the server URL and API key, checks the connection, and saves them the same way manual entry does (API key encrypted on the phone). A bad QR or a failed connection shows a message and does not save.
+
+The QR holds the API key. Delete the PNG after you scan it.
+
+The setup code is JSON:
+
+```json
+{"type":"light-dawarich-setup","version":1,"url":"https://dawarich.example.com","apiKey":"..."}
+```
+
+Dawarich's own Account QR (`{"server_url":"...","api_key":"..."}`) is accepted too.
 
 ## HTTP vs HTTPS
 
