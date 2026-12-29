@@ -2,9 +2,9 @@ package com.jhellerstedt.dawarich.ui
 
 import androidx.lifecycle.viewModelScope
 import com.jhellerstedt.dawarich.api.DawarichClient
-import com.jhellerstedt.dawarich.api.DawarichQrCredentials
 import com.jhellerstedt.dawarich.api.models.DawarichPlace
 import com.jhellerstedt.dawarich.api.models.DawarichTag
+import com.jhellerstedt.dawarich.data.DawarichQrSession
 import com.jhellerstedt.dawarich.data.DawarichSettings
 import com.jhellerstedt.dawarich.util.ContinuousTracking
 import com.jhellerstedt.dawarich.util.NearbyDefaults
@@ -44,6 +44,7 @@ data class SettingsUiState(
 
 class SettingsViewModel(
     private val settings: DawarichSettings,
+    private val qrSession: DawarichQrSession = DawarichQrSession(settings),
 ) : LightViewModel<Unit>() {
     private val _uiState = MutableStateFlow(SettingsUiState())
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
@@ -111,17 +112,30 @@ class SettingsViewModel(
         }
     }
 
-    fun saveFromQr(credentials: DawarichQrCredentials) {
+    fun saveFromQr(raw: String) {
         viewModelScope.launch {
-            settings.saveConnection(credentials.serverUrl, credentials.apiKey)
             _uiState.update {
-                it.copy(
-                    baseUrl = credentials.serverUrl,
-                    hasApiKey = true,
-                    statusMessage = "Logged in from QR",
-                    errorMessage = null,
-                )
+                it.copy(statusMessage = "Checking Dawarich connection…", errorMessage = null)
             }
+            qrSession.loginFromScan(raw)
+                .onSuccess { credentials ->
+                    _uiState.update {
+                        it.copy(
+                            baseUrl = credentials.serverUrl,
+                            hasApiKey = true,
+                            statusMessage = "Logged in from QR",
+                            errorMessage = null,
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    _uiState.update {
+                        it.copy(
+                            errorMessage = error.message ?: "Could not log in from QR",
+                            statusMessage = null,
+                        )
+                    }
+                }
         }
     }
 

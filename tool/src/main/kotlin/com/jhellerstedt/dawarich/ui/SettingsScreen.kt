@@ -149,19 +149,19 @@ class SettingsScreen(sealedActivity: SealedLightActivity) :
                             }
 
                             SettingRow(
-                                label = "Log in with QR",
-                                value = "Scan Account → API access QR",
+                                label = "Scan QR",
+                                value = "Account QR or Mac setup code",
                             ) {
                                 navigateTo(screenFactory = { QrLoginScreen(it) }) { result ->
                                     result
-                                        .onSuccess { credentials -> viewModel.saveFromQr(credentials) }
+                                        .onSuccess { raw -> viewModel.saveFromQr(raw) }
                                         .onFailure { error -> viewModel.onQrScanFailed(error) }
                                 }
                             }
 
                             SettingRow(
                                 label = "API key",
-                                value = if (state.hasApiKey) "Saved (encrypted)" else "Not set — or use QR",
+                                value = if (state.hasApiKey) "Saved (encrypted)" else "Not set — or Scan QR",
                             ) {
                                 editText(
                                     title = "API key",

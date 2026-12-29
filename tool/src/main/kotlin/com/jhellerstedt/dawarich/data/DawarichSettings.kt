@@ -82,7 +82,7 @@ class DawarichSettings(
         }
     }
 
-    /** Persist URL + API key from a scanned Dawarich Account QR (or manual entry). */
+    /** Persist URL + API key from a scanned Dawarich QR (or manual entry). */
     suspend fun saveConnection(baseUrl: String, apiKey: String) {
         val normalized = DawarichClient.normalizeBaseUrl(baseUrl)
         val encrypted = Base64.encodeToString(cipher.encrypt(apiKey.trim()), Base64.DEFAULT)

@@ -9,8 +9,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import com.jhellerstedt.dawarich.api.DawarichQrCredentials
-import com.jhellerstedt.dawarich.api.DawarichQrLogin
 import com.thelightphone.sdk.LightQrCodeScanner
 import com.thelightphone.sdk.SealedLightActivity
 import com.thelightphone.sdk.SimpleLightScreen
@@ -19,12 +17,14 @@ import com.thelightphone.sdk.ui.LightThemeController
 import com.thelightphone.sdk.ui.LightThemeTokens
 
 /**
- * Scans the QR shown on Dawarich Account → API access and returns parsed credentials.
+ * Scans a Dawarich Account → API access QR or a setup code from
+ * `scripts/make-setup-qr.sh`, and returns the raw payload.
+ * The caller parses, verifies the connection, and saves.
  * Manual API key entry remains available on Settings.
  */
 class QrLoginScreen(
     sealedActivity: SealedLightActivity,
-) : SimpleLightScreen<Result<DawarichQrCredentials>>(sealedActivity) {
+) : SimpleLightScreen<Result<String>>(sealedActivity) {
 
     @Composable
     override fun Content() {
@@ -33,7 +33,7 @@ class QrLoginScreen(
 
         LightTheme(colors = themeColors) {
             LightQrCodeScanner(
-                title = "Scan Dawarich QR",
+                title = "Scan QR",
                 onScanned = { pendingScan = it },
                 onBack = { goBack(Result.failure(ScanCancelled())) },
                 modifier = Modifier.background(LightThemeTokens.colors.background),
@@ -42,7 +42,7 @@ class QrLoginScreen(
 
         LaunchedEffect(pendingScan) {
             val value = pendingScan ?: return@LaunchedEffect
-            goBack(DawarichQrLogin.parse(value))
+            goBack(Result.success(value))
         }
     }
 }

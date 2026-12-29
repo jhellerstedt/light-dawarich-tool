@@ -6,6 +6,7 @@ import com.jhellerstedt.dawarich.api.DawarichHttpTransport
 import com.jhellerstedt.dawarich.api.TimelinePointInput
 import com.jhellerstedt.dawarich.api.models.DawarichPlace
 import com.jhellerstedt.dawarich.data.DawarichConnection
+import com.jhellerstedt.dawarich.data.DawarichQrSession
 import com.jhellerstedt.dawarich.data.DawarichSettings
 import com.jhellerstedt.dawarich.location.Fix
 import com.jhellerstedt.dawarich.location.LocationHelper
@@ -120,8 +121,12 @@ class HomeViewModel internal constructor(
     private val gateway: HomeGateway,
     private val nowMs: () -> Long = { System.currentTimeMillis() },
     private val sleep: suspend (Long) -> Unit = { delay(it) },
+    private val qrSession: DawarichQrSession? = null,
 ) : LightViewModel<Unit>() {
-    constructor(settings: DawarichSettings) : this(DefaultHomeGateway(settings))
+    constructor(settings: DawarichSettings) : this(
+        DefaultHomeGateway(settings),
+        qrSession = DawarichQrSession(settings),
+    )
 
     private val _uiState = MutableStateFlow(HomeUiState())
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
@@ -260,6 +265,44 @@ class HomeViewModel internal constructor(
 
     fun clearMessages() {
         _uiState.update { it.copy(statusMessage = null, errorMessage = null) }
+    }
+
+    fun saveFromQr(raw: String) {
+        val session = qrSession ?: return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(statusMessage = "Checking Dawarich connection…", errorMessage = null)
+            }
+            session.loginFromScan(raw)
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(
+                            configured = true,
+                            statusMessage = "Logged in from QR",
+                            errorMessage = null,
+                        )
+                    }
+                    refreshConnection()
+                }
+                .onFailure { error ->
+                    _uiState.update {
+                        it.copy(
+                            errorMessage = error.message ?: "Could not log in from QR",
+                            statusMessage = null,
+                        )
+                    }
+                }
+        }
+    }
+
+    fun onQrScanFailed(error: Throwable) {
+        if (error is ScanCancelled) return
+        _uiState.update {
+            it.copy(
+                errorMessage = error.message ?: "Could not read Dawarich QR",
+                statusMessage = null,
+            )
+        }
     }
 
     private fun applyHomeEnterReset(forceUpload: Boolean) {
