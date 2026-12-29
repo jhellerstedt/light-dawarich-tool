@@ -152,4 +152,47 @@ class NearbyDefaultsTest {
         assertEquals(true, NearbyDefaults.hasPreferences(listOf("Starred", "")))
         assertEquals(true, NearbyDefaults.hasPreferences(listOf("", "Potential")))
     }
+
+    @Test
+    fun selectSectionsShowsTwoPlacesPerPreferredTag() {
+        val sections = NearbyDefaults.selectSections(
+            origin = origin,
+            places = places,
+            preferredTagNames = listOf("Starred", "Potential"),
+        )
+        assertEquals(listOf("Starred", "Potential"), sections.map { it.title })
+        assertEquals(
+            listOf("Near Starred", "Far Starred"),
+            sections[0].places.map { it.place.name },
+        )
+        assertEquals(
+            listOf("Near Potential"),
+            sections[1].places.map { it.place.name },
+        )
+    }
+
+    @Test
+    fun selectSectionsHidesEmptyPreferredSlot() {
+        val sections = NearbyDefaults.selectSections(
+            origin = origin,
+            places = places,
+            preferredTagNames = listOf("Starred", ""),
+        )
+        assertEquals(listOf("Starred"), sections.map { it.title })
+        assertEquals(2, sections.single().places.size)
+    }
+
+    @Test
+    fun selectSectionsFallsBackToNearestWhenUnset() {
+        val sections = NearbyDefaults.selectSections(
+            origin = origin,
+            places = places,
+            preferredTagNames = listOf("", ""),
+        )
+        assertEquals(listOf("Nearest"), sections.map { it.title })
+        assertEquals(
+            listOf("Closest Cafe", "Near Starred"),
+            sections.single().places.map { it.place.name },
+        )
+    }
 }

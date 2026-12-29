@@ -9,6 +9,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class DawarichClientTest {
     private val json = Json { ignoreUnknownKeys = true }
@@ -49,5 +50,12 @@ class DawarichClientTest {
             "120 Collins St, Melbourne",
             AddressFormat.fromNearby(parsed.places.first()),
         )
+    }
+
+    @Test
+    fun httpTimeoutBudgetsAreFiniteAndBounded() {
+        assertTrue(DawarichClient.CONNECT_TIMEOUT_MS in 1_000L..30_000L)
+        assertTrue(DawarichClient.REQUEST_TIMEOUT_MS in DawarichClient.CONNECT_TIMEOUT_MS..60_000L)
+        assertTrue(DawarichClient.SOCKET_TIMEOUT_MS in DawarichClient.CONNECT_TIMEOUT_MS..60_000L)
     }
 }

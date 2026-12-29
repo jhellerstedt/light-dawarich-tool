@@ -12,6 +12,7 @@ import com.jhellerstedt.dawarich.util.Geo
 import com.jhellerstedt.dawarich.util.NearbyDefaults
 import com.jhellerstedt.dawarich.util.PlaceDistance
 import com.jhellerstedt.dawarich.util.TagSuggest
+import com.jhellerstedt.dawarich.util.VisitedPlaceSuggest
 import com.thelightphone.sdk.LightViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,6 +28,8 @@ data class PlacesUiState(
     val recentFilterTags: List<String> = emptyList(),
     val preferredNearbyTags: List<String> = listOf("", ""),
     val tagSuggestions: List<String> = emptyList(),
+    /** Embedded keyboard for live tag autocomplete (Zulip DM picker pattern). */
+    val isFilterKeyboardVisible: Boolean = false,
     val busy: Boolean = false,
     val statusMessage: String? = null,
     val errorMessage: String? = null,
@@ -40,11 +43,13 @@ class PlacesViewModel(
 
     private var allPlaces: List<DawarichPlace> = emptyList()
     private var knownTags: List<DawarichTag> = emptyList()
+    private var starTagId: Int? = null
 
     init {
         viewModelScope.launch {
             allPlaces = settings.loadCachedPlaces()
             knownTags = settings.loadCachedTags()
+            starTagId = settings.getConnection()?.starTagId
             val recent = settings.loadRecentFilterTags()
             val preferred = settings.loadPreferredNearbyTags()
             _uiState.update {
@@ -65,8 +70,38 @@ class PlacesViewModel(
         recompute()
     }
 
+    fun activateFilterInput() {
+        _uiState.update { state ->
+            val next = TagFilterInputState(
+                query = state.filterTagQuery,
+                isKeyboardVisible = state.isFilterKeyboardVisible,
+            ).activateInput()
+            state.copy(isFilterKeyboardVisible = next.isKeyboardVisible)
+        }
+        refreshSuggestions()
+    }
+
+    fun hideFilterKeyboard() {
+        _uiState.update { state ->
+            val next = TagFilterInputState(
+                query = state.filterTagQuery,
+                isKeyboardVisible = state.isFilterKeyboardVisible,
+            ).hideKeyboard()
+            state.copy(isFilterKeyboardVisible = next.isKeyboardVisible)
+        }
+    }
+
     fun setFilterTagQuery(query: String) {
-        _uiState.update { it.copy(filterTagQuery = query) }
+        _uiState.update { state ->
+            val next = TagFilterInputState(
+                query = state.filterTagQuery,
+                isKeyboardVisible = state.isFilterKeyboardVisible,
+            ).updateQuery(query)
+            state.copy(
+                filterTagQuery = next.query,
+                isFilterKeyboardVisible = next.isKeyboardVisible,
+            )
+        }
         refreshSuggestions()
         recompute()
         val trimmed = query.trim()
@@ -76,14 +111,41 @@ class PlacesViewModel(
     }
 
     fun selectFilterTag(name: String) {
-        _uiState.update { it.copy(filterTagQuery = name) }
+        val placeName = VisitedPlaceSuggest.placeNameFromSuggestion(name)
+        val selected = if (allPlaces.any { it.name.equals(placeName, ignoreCase = true) }) {
+            placeName
+        } else {
+            name
+        }
+        val committed = TagSuggest.replaceActiveTagFragment(_uiState.value.filterTagQuery, selected)
+        _uiState.update { state ->
+            val next = TagFilterInputState(
+                query = committed,
+                isKeyboardVisible = state.isFilterKeyboardVisible,
+            ).selectSuggestion(committed)
+            state.copy(
+                filterTagQuery = next.query,
+                isFilterKeyboardVisible = next.isKeyboardVisible,
+            )
+        }
         refreshSuggestions()
         recompute()
-        viewModelScope.launch { rememberFilterTag(name) }
+        if (TagSuggest.resolveId(knownTags, selected) != null) {
+            viewModelScope.launch { rememberFilterTag(selected) }
+        }
     }
 
     fun clearFilterTag() {
-        _uiState.update { it.copy(filterTagQuery = "") }
+        _uiState.update { state ->
+            val next = TagFilterInputState(
+                query = state.filterTagQuery,
+                isKeyboardVisible = state.isFilterKeyboardVisible,
+            ).clearQuery()
+            state.copy(
+                filterTagQuery = next.query,
+                isFilterKeyboardVisible = next.isKeyboardVisible,
+            )
+        }
         refreshSuggestions()
         recompute()
     }
@@ -99,6 +161,7 @@ class PlacesViewModel(
             val client = settings.openClient(connection)
             try {
                 val starTag = connection.starTagId
+                starTagId = starTag
                 val places = client.listPlaces(
                     tagIds = listOfNotNull(starTag),
                     filter = null,
@@ -210,11 +273,13 @@ class PlacesViewModel(
         val state = _uiState.value
         _uiState.update {
             it.copy(
-                tagSuggestions = TagSuggest.filterSuggestions(
+                tagSuggestions = VisitedPlaceSuggest.suggestions(
+                    places = allPlaces,
                     tags = knownTags,
                     query = state.filterTagQuery,
-                    recent = state.recentFilterTags,
+                    starTagId = starTagId,
                     limit = 2,
+                    commaSeparated = true,
                 ),
             )
         }
@@ -225,20 +290,29 @@ class PlacesViewModel(
         val fix = state.fix
         val origin = fix?.toLatLng()
         val query = state.filterTagQuery.trim()
-        val tagId = TagSuggest.resolveId(knownTags, query)
-        val tagIds = if (query.isEmpty()) {
-            emptySet()
-        } else if (tagId != null) {
-            setOf(tagId)
-        } else {
-            // Typed text that matches no known tag → empty result.
-            setOf(-1)
+        val names = TagSuggest.parseTagNames(query)
+        val resolved = TagSuggest.resolveIds(knownTags, names)
+        val nameMatched = query.isNotEmpty() && allPlaces.any {
+            VisitedPlaceSuggest.placeNameMatches(it.name, query) ||
+                it.name.equals(VisitedPlaceSuggest.placeNameFromSuggestion(query), ignoreCase = true)
+        }
+        val tagIds = when {
+            query.isEmpty() -> emptySet()
+            resolved.isNotEmpty() -> resolved.toSet()
+            // Place-name query: keep name matches even when no tag resolves.
+            nameMatched -> emptySet()
+            // Typed text that matches no known tag or place → empty result.
+            else -> setOf(-1)
         }
         val ranked = if (origin == null) {
-            val filtered = if (tagIds.isEmpty()) {
-                allPlaces
-            } else {
-                allPlaces.filter { place -> place.tags.any { it.id in tagIds } }
+            val filtered = when {
+                query.isEmpty() -> allPlaces
+                nameMatched && resolved.isEmpty() -> allPlaces.filter {
+                    VisitedPlaceSuggest.placeNameMatches(it.name, query) ||
+                        it.name.equals(VisitedPlaceSuggest.placeNameFromSuggestion(query), ignoreCase = true)
+                }
+                tagIds.isEmpty() -> allPlaces
+                else -> allPlaces.filter { place -> place.tags.any { it.id in tagIds } }
             }
             filtered
                 .sortedBy { it.name.lowercase() }
@@ -255,7 +329,18 @@ class PlacesViewModel(
                 .filterNot { it.place.id in preferredIds }
             preferred + rest
         } else {
-            Geo.nearestPlaces(origin, allPlaces, tagIds = tagIds)
+            val byTag = Geo.nearestPlaces(origin, allPlaces, tagIds = tagIds)
+            if (!nameMatched || resolved.isNotEmpty()) {
+                byTag
+            } else {
+                byTag.filter {
+                    VisitedPlaceSuggest.placeNameMatches(it.place.name, query) ||
+                        it.place.name.equals(
+                            VisitedPlaceSuggest.placeNameFromSuggestion(query),
+                            ignoreCase = true,
+                        )
+                }
+            }
         }
         _uiState.update { it.copy(places = ranked) }
     }
